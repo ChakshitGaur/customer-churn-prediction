@@ -8,5 +8,9 @@ headless = true
 # file tie up the dashboard or exhaust memory.
 maxUploadSize = 10
 
+[client]
+# Hide the "Deploy" button: this dashboard is local-only (see address above).
+toolbarMode = "minimal"
+
 [browser]
 gatherUsageStats = false
