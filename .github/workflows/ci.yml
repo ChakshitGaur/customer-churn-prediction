@@ -39,7 +39,7 @@ jobs:
       - name: Tests
         run: python -m pytest --cov=src --cov=app --cov-fail-under=74
 
-  # requirements.txt is pinned on 3.14, but pyproject.toml allows 3.11+. This job runs the same
+  # requirements.txt is pinned on 3.14, but pyproject.toml allows 3.12+. This job runs the same
   # tests on 3.13 so code that only works on one version is caught. It is a separate job (not a
   # matrix) so the required `lint-and-test` check keeps its name.
   python-3-13:

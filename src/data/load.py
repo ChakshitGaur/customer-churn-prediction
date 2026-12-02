@@ -133,7 +133,9 @@ def load_raw(path: Path = RAW_DATA_FILE) -> pd.DataFrame:
     :func:`warn_unexpected_categories`).
     """
     if not path.exists():
-        raise FileNotFoundError(f"Raw data not found at {path}")
+        raise FileNotFoundError(
+            f"Raw data not found at {path}. Download it first with: python -m src.data.download"
+        )
 
     df = pd.read_csv(path, dtype={ID_COL: str, "TotalCharges": str})
     validate_schema(df)

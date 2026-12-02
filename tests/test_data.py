@@ -60,8 +60,8 @@ def test_validate_schema_rejects_unknown_target_label() -> None:
 
 
 def test_load_raw_missing_file(tmp_path: Path) -> None:
-    with pytest.raises(FileNotFoundError):
-        load_raw(tmp_path / "nope.csv")
+    with pytest.raises(FileNotFoundError, match=r"python -m src\.data\.download"):
+        load_raw(tmp_path / "nope.csv")  # the message must say how to fix it
 
 
 @pytest.mark.skipif(not config.RAW_DATA_FILE.exists(), reason="raw data not downloaded")
