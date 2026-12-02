@@ -2,15 +2,15 @@
 name = "churn-project"
 version = "0.1.0"
 description = "Customer churn prediction, explanation, and retention recommendations"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 
 [tool.black]
 line-length = 100
-target-version = ["py311"]
+target-version = ["py312"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py312"
 extend-exclude = ["notebooks"]
 
 [tool.ruff.lint]

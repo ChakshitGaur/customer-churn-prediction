@@ -149,7 +149,8 @@ def test_constant_scores_give_chance_level_roc() -> None:
 
 
 def test_single_class_labels_do_not_crash_the_metrics() -> None:
-    m = compute_metrics(np.zeros(10), np.linspace(0, 1, 10))
+    with pytest.warns(UserWarning, match="one class|No positive class"):  # sklearn says so too
+        m = compute_metrics(np.zeros(10), np.linspace(0, 1, 10))
     assert np.isnan(m["roc_auc"]) and m["recall_top10"] == 0.0
 
 
@@ -361,7 +362,8 @@ def test_build_risk_list_single_row_unseen_category_and_missing_numeric() -> Non
     c = X.assign(**{config.ID_COL: [f"c{i}" for i in range(len(X))]})
     one = build_risk_list(model, c.iloc[:1])
     assert len(one) == 1 and one.loc[0, "rank"] == 1
-    odd = build_risk_list(model, c.iloc[:3].assign(Contract="Weekly", tenure=np.nan))
+    with pytest.warns(UserWarning, match="unknown categories"):  # encoder flags the new value
+        odd = build_risk_list(model, c.iloc[:3].assign(Contract="Weekly", tenure=np.nan))
     assert odd["churn_probability"].between(0, 1).all() and len(odd) == 3
 
 

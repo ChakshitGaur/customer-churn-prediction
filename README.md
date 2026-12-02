@@ -104,7 +104,7 @@ How the model would be watched in production (drift alerts, calibration checks, 
 
 ## How to run
 
-Needs Python 3.14 (the versions in `requirements.txt` are pinned on it). Create a virtual environment and activate it:
+Needs **Python 3.12 or newer**. The versions in `requirements.txt` are pinned on 3.14; CI runs the tests on 3.14 and 3.13, and the suite also passes on 3.12. Python 3.11 does not work: the pinned `numpy` and `scipy` need 3.12. No 3.14 on your machine? `uv python install 3.14` (or any 3.12+) is enough. Create a virtual environment and activate it:
 
 ```bash
 python -m venv .venv
