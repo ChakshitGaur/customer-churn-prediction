@@ -127,3 +127,40 @@ def test_form_rejects_an_addon_without_internet_with_a_clear_message(dashboard: 
     assert not dashboard.exception
     assert len(dashboard.error) == 1 and "internet add-on" in dashboard.error[0].value
     assert not [m for m in dashboard.metric if m.label == "Churn probability"]
+
+
+def _score_default(at: AppTest) -> None:
+    next(b for b in at.button if b.label == "Score customer").click()
+    at.run()
+
+
+def _probability(at: AppTest) -> list[str]:
+    return [m.value for m in at.metric if m.label == "Churn probability"]
+
+
+def test_scored_customer_survives_using_the_batch_tab(
+    dashboard: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pandas as pd
+
+    from src import config
+
+    _score_default(dashboard)
+    before = _probability(dashboard)
+    assert len(before) == 1
+    row = helpers.make_customer(helpers.DEFAULT_CUSTOMER).iloc[0]
+    raw = pd.DataFrame([row] * 3).assign(**{config.ID_COL: ["a", "b", "c"]})
+    monkeypatch.setattr(helpers, "sample_batch", lambda *a, **k: raw)
+    next(b for b in dashboard.button if b.label.startswith("Use sample")).click()
+    dashboard.run()  # a rerun triggered from the other tab
+    assert not dashboard.exception and not dashboard.error
+    assert _probability(dashboard) == before
+
+
+def test_a_rejected_customer_clears_the_previous_result(dashboard: AppTest) -> None:
+    _score_default(dashboard)
+    assert _probability(dashboard)
+    _select(dashboard, "Internet service", "No")  # default Streaming TV = Yes: contradiction
+    _score_default(dashboard)
+    assert len(dashboard.error) == 1
+    assert not _probability(dashboard)

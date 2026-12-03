@@ -148,14 +148,30 @@ with tab_single:
             inputs[col] = pick(label, col, c3)
         submitted = st.form_submit_button("Score customer", type="primary")
 
-    customer = None
     if submitted:
         try:
             customer = clean(helpers.make_customer(helpers.normalise_form_inputs(inputs)))
         except ValueError as err:
+            st.session_state.pop("single_result", None)
             st.error(str(err))
-    if customer is not None:
-        result = helpers.score(model, customer).iloc[0]
+        else:
+            # Streamlit reruns this whole script on every click anywhere (for example in the
+            # batch tab), so the finished result is kept in the session instead of being
+            # recomputed, or lost, on each rerun.
+            result = helpers.score(model, customer).iloc[0]
+            alt = None
+            if inputs["Contract"] == "Month-to-month":
+                alt = helpers.what_if(model, customer, {"Contract": "One year"})
+            fig = helpers.customer_waterfall(model, customer)
+            plt.close(fig)  # the figure object stays usable; this only frees pyplot's registry
+            st.session_state["single_result"] = {
+                "result": result,
+                "alt": alt,
+                "fig": fig,
+            }
+    shown = st.session_state.get("single_result")
+    if shown is not None:
+        result, alt = shown["result"], shown["alt"]
         left, right = st.columns([1, 2])
         with left:
             st.metric("Churn probability", f"{result['churn_probability']:.0%}")
@@ -167,8 +183,7 @@ with tab_single:
             st.markdown(f"**{result['primary_action']}**")
             if result["secondary_action"]:
                 st.markdown(f"Also: {result['secondary_action']}")
-            if inputs["Contract"] == "Month-to-month":
-                alt = helpers.what_if(model, customer, {"Contract": "One year"})
+            if alt is not None:
                 st.markdown("#### What if")
                 st.metric(
                     "On a 1-year contract",
@@ -179,9 +194,7 @@ with tab_single:
                 st.caption("Model estimate, not a causal effect: test offers with a control group.")
         with right:
             st.markdown("#### Why this score (SHAP, log-odds)")
-            fig = helpers.customer_waterfall(model, customer)
-            st.pyplot(fig, clear_figure=True)
-            plt.close("all")
+            st.pyplot(shown["fig"], clear_figure=False)
 
 # --- Tab 2: batch scoring ------------------------------------------------------------
 with tab_batch:
