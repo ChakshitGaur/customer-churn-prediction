@@ -117,9 +117,21 @@ with tab_single:
         c1, c2, c3 = st.columns(3)
         c1.markdown("**Account**")
         inputs = {
-            "tenure": c1.number_input("Tenure (months)", 0, 100, int(d["tenure"])),
+            "tenure": c1.number_input(
+                "Tenure (months)",
+                0,
+                100,
+                int(d["tenure"]),
+                help="Whole months, 0 to 100. 0 means signed up but not yet billed; only 11 such "
+                "customers are in the training data and none churned.",
+            ),
             "MonthlyCharges": c1.number_input(
-                "Monthly charges", 0.0, 200.0, float(d["MonthlyCharges"]), step=5.0
+                "Monthly charges",
+                0.0,
+                200.0,
+                float(d["MonthlyCharges"]),
+                step=5.0,
+                help="0 to 200. The training data runs from about 18 to 119.",
             ),
             "Contract": pick("Contract", "Contract", c1),
             "PaymentMethod": pick("Payment method", "PaymentMethod", c1),
@@ -262,6 +274,7 @@ with tab_batch:
 # --- Tab 3: insights -------------------------------------------------------------------
 with tab_insights:
     insights = helpers.load_insights()
+    st.info(helpers.SNAPSHOT_CAVEAT)
     cards = helpers.headline_metrics(insights)
     if cards:
         for col, (label, value) in zip(st.columns(len(cards)), cards.items(), strict=True):

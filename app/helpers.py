@@ -537,13 +537,20 @@ def read_csv_upload(data: bytes) -> pd.DataFrame:
 
     Raises:
         ValueError: With a plain-language message if the file is empty, is not UTF-8 text,
-            cannot be parsed, or looks semicolon- or tab-separated.
+            cannot be parsed, has a first row longer than the header, or looks semicolon- or
+            tab-separated.
     """
     if not data.strip():
         raise ValueError("The file is empty")
     try:
+        # Only an empty cell is "missing". pandas' default also turns text such as NA, null or
+        # None into missing, which made a customer ID of "NA" look blank.
         df = pd.read_csv(
-            io.BytesIO(data), dtype={ID_COL: str, "TotalCharges": str}, encoding="utf-8-sig"
+            io.BytesIO(data),
+            dtype={ID_COL: str, "TotalCharges": str},
+            encoding="utf-8-sig",
+            keep_default_na=False,
+            na_values=[""],
         )
     except UnicodeDecodeError:
         raise ValueError(
@@ -553,6 +560,12 @@ def read_csv_upload(data: bytes) -> pd.DataFrame:
         raise ValueError("The file is empty") from None
     except pd.errors.ParserError as err:
         raise ValueError(f"The file could not be parsed as a CSV: {err}") from err
+    if not isinstance(df.index, pd.RangeIndex):
+        # pandas quietly shifts every column left when a row has more fields than the header
+        raise ValueError(
+            "The first row has more values than the header has columns, which shifts every "
+            "column. Check for stray commas (put text that contains a comma in quotes)."
+        )
     if df.shape[1] == 1 and any(sep in str(df.columns[0]) for sep in (";", "\t", "|")):
         raise ValueError(
             "The file looks semicolon-, tab- or pipe-separated; save it as a comma-separated CSV"
@@ -652,6 +665,13 @@ class Insights:
     shap_importance: pd.DataFrame | None = None
     figures: dict[str, Path] = field(default_factory=dict)
 
+
+SNAPSHOT_CAVEAT: str = (
+    "Read these numbers as an upper estimate. In this dataset, tenure and total charges for "
+    "churned customers are measured when they left, while active customers are measured today, "
+    "so the model can partly learn that a short tenure means the customer is already gone. "
+    "Details and a sensitivity check: reports/final_report.md, section 6."
+)
 
 INSIGHT_FIGURES: dict[str, str] = {
     "Targeting: cumulative gain and lift": "eval_gain_lift",

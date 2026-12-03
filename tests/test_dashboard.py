@@ -164,3 +164,12 @@ def test_a_rejected_customer_clears_the_previous_result(dashboard: AppTest) -> N
     _score_default(dashboard)
     assert len(dashboard.error) == 1
     assert not _probability(dashboard)
+
+
+def test_insights_tab_carries_the_snapshot_data_caveat(dashboard: AppTest) -> None:
+    assert any("upper estimate" in i.value for i in dashboard.info)
+
+
+def test_tenure_field_explains_its_range_and_zero(dashboard: AppTest) -> None:
+    tenure = next(n for n in dashboard.number_input if n.label.startswith("Tenure"))
+    assert tenure.help and "0 to 100" in tenure.help and "not yet billed" in tenure.help
