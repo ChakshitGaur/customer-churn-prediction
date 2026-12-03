@@ -501,3 +501,46 @@ def test_normalise_form_inputs_completes_plain_no_but_keeps_real_contradictions(
     with pytest.raises(ValueError, match="add-on"):
         helpers.make_customer(contradiction)
     assert helpers.normalise_form_inputs(helpers.DEFAULT_CUSTOMER) == helpers.DEFAULT_CUSTOMER
+
+
+# --- CSV parsing: NA-like text and ragged rows -------------------------------------------
+
+
+def _csv_bytes(df: pd.DataFrame) -> bytes:
+    return df.to_csv(index=False).encode()
+
+
+@pytest.mark.parametrize("customer_id", ["NA", "null", "None", "N/A", "nan"])
+def test_ids_that_look_like_missing_values_are_kept_as_ids(customer_id: str) -> None:
+    raw = _raw_batch().assign(customerID=[customer_id, "b", "c"])
+    out = helpers.prepare_batch(helpers.read_csv_upload(_csv_bytes(raw)))
+    assert out["customerID"].tolist() == [customer_id, "b", "c"]
+
+
+def test_an_empty_cell_is_still_missing() -> None:
+    raw = _raw_batch().assign(customerID=["", "b", "c"])
+    with pytest.raises(ValueError, match="blank customerID"):
+        helpers.prepare_batch(helpers.read_csv_upload(_csv_bytes(raw)))
+
+
+def test_na_text_in_a_field_is_reported_as_that_text_not_as_blank() -> None:
+    raw = _raw_batch().assign(MultipleLines=["None", "No", "No"], tenure=["NA", "3", "3"])
+    with pytest.raises(ValueError) as err:
+        helpers.prepare_batch(helpers.read_csv_upload(_csv_bytes(raw)))
+    message = str(err.value)
+    assert "'MultipleLines' has unrecognised values ('None')" in message
+    assert "'tenure' has non-numeric values ('NA')" in message
+
+
+def test_a_first_row_with_extra_commas_is_rejected_with_a_clear_message() -> None:
+    header = ",".join(helpers.FEATURE_COLUMNS)
+    data = f"customerID,{header}\nA,{','.join(['x'] * len(helpers.FEATURE_COLUMNS))},EXTRA\n"
+    with pytest.raises(ValueError, match="more values than the header"):
+        helpers.read_csv_upload(data.encode())
+
+
+def test_the_real_data_still_parses_after_the_na_change() -> None:
+    if not config.RAW_DATA_FILE.exists():
+        pytest.skip("needs data/raw")
+    raw = helpers.read_csv_upload(config.RAW_DATA_FILE.read_bytes())
+    assert len(helpers.prepare_batch(raw)) == len(raw)
