@@ -40,6 +40,25 @@ def get_reference() -> pd.DataFrame:
     return helpers.training_reference()
 
 
+@st.cache_data(show_spinner="Scoring customers...", max_entries=2)
+def score_upload(data: bytes) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Validate and score an uploaded CSV once; reruns (filter clicks) reuse the result.
+
+    Streamlit reruns the whole script on every widget change, so without this cache each click
+    on the tier filter re-scored the entire file (about 60 s at 70,000 rows). A file that fails
+    validation raises ``ValueError`` and is not cached.
+    """
+    batch = helpers.prepare_batch(helpers.read_csv_upload(data))
+    return batch, helpers.score(model, batch)
+
+
+@st.cache_data(show_spinner="Scoring customers...", max_entries=1)
+def score_sample() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Same as :func:`score_upload` for the built-in sample batch."""
+    batch = helpers.prepare_batch(helpers.sample_batch())
+    return batch, helpers.score(model, batch)
+
+
 def tier_badge(tier: str) -> str:
     color = TIER_COLORS.get(tier, "#888")
     return (
@@ -132,7 +151,7 @@ with tab_single:
     customer = None
     if submitted:
         try:
-            customer = clean(helpers.make_customer(inputs))
+            customer = clean(helpers.make_customer(helpers.normalise_form_inputs(inputs)))
         except ValueError as err:
             st.error(str(err))
     if customer is not None:
@@ -175,21 +194,16 @@ with tab_batch:
     upload = up_col.file_uploader("Customer CSV", type="csv")
     use_sample = sample_col.button("Use sample (200 test customers)")
 
-    batch = None
+    batch = risk = None
     try:
-        raw = None
         if upload is not None:
-            raw = helpers.read_csv_upload(upload.getvalue())
+            batch, risk = score_upload(upload.getvalue())
         elif use_sample or st.session_state.get("batch_sample"):
             st.session_state["batch_sample"] = True
-            raw = helpers.sample_batch()
-        if raw is not None:
-            batch = helpers.prepare_batch(raw)
+            batch, risk = score_sample()
     except ValueError as err:
         st.error(f"Could not read the file: {err}")
-    if batch is not None:
-        risk = helpers.score(model, batch)
-
+    if batch is not None and risk is not None:
         counts = risk["risk_tier"].value_counts()
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Customers", f"{len(risk):,}")

@@ -60,6 +60,9 @@ OFFER_SUCCESS_RATE: float = 0.30  # share of contacted would-be churners who the
 MAX_TENURE_MONTHS: int = 120
 MAX_MONTHLY_CHARGES: float = 300.0
 MAX_TOTAL_CHARGES: float = 36000.0
+# TotalCharges / (tenure x MonthlyCharges) is 0.69-1.57 in the Telco data (median 1.00). A ratio
+# outside this band means the three columns disagree, which is almost always a data error.
+TOTAL_CHARGES_RATIO_RANGE: tuple[float, float] = (0.5, 2.0)
 # Limits for src/models/health.py, which checks a finished pipeline run. The reference is the
 # test PR-AUC from the committed run (0.671); platforms differ by ~0.001, so the band is wide
 # enough to avoid false alarms and narrow enough to catch a real regression.

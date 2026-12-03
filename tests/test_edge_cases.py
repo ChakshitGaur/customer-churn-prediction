@@ -285,7 +285,11 @@ def test_prepare_batch_reports_each_bad_value(col: str, value: object, message: 
 
 
 def test_prepare_batch_reports_all_problems_together() -> None:
-    raw = _raw_batch(3).assign(tenure=[-1, 1, 2], Contract=["Nope", "One year", "One year"])
+    raw = _raw_batch(3).assign(
+        tenure=[-1, 1, 2],
+        TotalCharges=[0.0, 85.0, 170.0],  # consistent with tenure x 85, so only 2 problems
+        Contract=["Nope", "One year", "One year"],
+    )
     with pytest.raises(ValueError, match=r"2 problem\(s\)"):
         helpers.prepare_batch(raw)
 

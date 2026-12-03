@@ -73,3 +73,57 @@ def test_single_customer_scores_at_boundary_inputs(dashboard: AppTest, numbers: 
 def test_batch_tab_is_idle_until_a_file_is_chosen(dashboard: AppTest) -> None:
     assert not dashboard.exception and not dashboard.error
     assert not [m for m in dashboard.metric if m.label == "Customers"]
+
+
+def test_filtering_the_batch_does_not_score_it_again(
+    dashboard: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Streamlit reruns the script on every click; scoring must be cached across reruns."""
+    import pandas as pd
+    import streamlit as st
+
+    from src import config
+
+    row = helpers.make_customer(helpers.DEFAULT_CUSTOMER).iloc[0]
+    raw = pd.DataFrame([row] * 3).assign(**{config.ID_COL: ["a", "b", "c"]})
+    monkeypatch.setattr(helpers, "sample_batch", lambda *a, **k: raw)
+    real_score, calls = helpers.score, []
+
+    def counting_score(model, customers):  # type: ignore[no-untyped-def]
+        calls.append(len(customers))
+        return real_score(model, customers)
+
+    monkeypatch.setattr(helpers, "score", counting_score)
+    st.cache_data.clear()
+    next(b for b in dashboard.button if b.label.startswith("Use sample")).click()
+    dashboard.run()
+    assert not dashboard.exception and not dashboard.error
+    assert calls == [3]
+    dashboard.multiselect[0].select("Medium").run()  # a filter click reruns the script
+    dashboard.multiselect[0].select("Low").run()
+    assert not dashboard.exception and not dashboard.error
+    assert calls == [3]  # still one scoring pass
+
+
+def _select(at: AppTest, label: str, value: str) -> None:
+    next(s for s in at.selectbox if s.label == label).select(value)
+
+
+def test_form_with_no_internet_and_no_phone_scores_without_extra_clicks(dashboard: AppTest) -> None:
+    _select(dashboard, "Internet service", "No")
+    _select(dashboard, "Streaming TV", "No")  # the default customer streams TV
+    _select(dashboard, "Phone service", "No")
+    next(b for b in dashboard.button if b.label == "Score customer").click()
+    dashboard.run()
+    assert not dashboard.exception and not dashboard.error
+    assert any(m.label == "Churn probability" for m in dashboard.metric)
+
+
+def test_form_rejects_an_addon_without_internet_with_a_clear_message(dashboard: AppTest) -> None:
+    _select(dashboard, "Internet service", "No")
+    _select(dashboard, "Tech support", "Yes")
+    next(b for b in dashboard.button if b.label == "Score customer").click()
+    dashboard.run()
+    assert not dashboard.exception
+    assert len(dashboard.error) == 1 and "internet add-on" in dashboard.error[0].value
+    assert not [m for m in dashboard.metric if m.label == "Churn probability"]
