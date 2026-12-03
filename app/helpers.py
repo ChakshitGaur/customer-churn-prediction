@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+from collections.abc import MutableMapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -91,6 +92,80 @@ DEFAULT_CUSTOMER: dict[str, Any] = {
     "PaymentMethod": "Electronic check",
     "MonthlyCharges": 85.0,
 }
+
+
+# Starting points for the form. Each passes the same consistency checks as a real customer, and
+# lands in a different risk tier on the shipped model (a test checks this when it is present).
+EXAMPLE_CUSTOMERS: dict[str, dict[str, Any]] = {
+    "High-risk example": dict(DEFAULT_CUSTOMER),
+    "Medium-risk example": {
+        **DEFAULT_CUSTOMER,
+        "tenure": 9,
+        "Partner": "Yes",
+        "InternetService": "DSL",
+        "OnlineSecurity": "Yes",
+        "StreamingTV": "No",
+        "MonthlyCharges": 55.0,
+    },
+    "Low-risk example": {
+        **DEFAULT_CUSTOMER,
+        "tenure": 60,
+        "Partner": "Yes",
+        "Dependents": "Yes",
+        "InternetService": "DSL",
+        "OnlineSecurity": "Yes",
+        "OnlineBackup": "Yes",
+        "DeviceProtection": "Yes",
+        "TechSupport": "Yes",
+        "StreamingTV": "No",
+        "Contract": "Two year",
+        "PaperlessBilling": "No",
+        "PaymentMethod": "Bank transfer (automatic)",
+        "MonthlyCharges": 65.0,
+    },
+}
+SCORE_NOW_KEY: str = "_score_now"
+
+
+def init_form_state(state: MutableMapping[str, Any]) -> None:
+    """Give every form field its starting value, without overwriting what the user chose."""
+    for col, value in DEFAULT_CUSTOMER.items():
+        state.setdefault(col, value)
+
+
+def apply_example(state: MutableMapping[str, Any], name: str) -> None:
+    """Fill the form with one of :data:`EXAMPLE_CUSTOMERS` and ask for it to be scored at once.
+
+    Args:
+        state: Streamlit's ``session_state`` (any mutable mapping works, which keeps this
+            testable). The form's widgets use the column names as their keys.
+        name: Key of :data:`EXAMPLE_CUSTOMERS`.
+
+    Raises:
+        KeyError: If ``name`` is not an example.
+    """
+    state.update(EXAMPLE_CUSTOMERS[name])
+    state[SCORE_NOW_KEY] = True
+
+
+def risk_summary(probability: float, tier: str, threshold: float, medium_cutoff: float) -> str:
+    """One plain-language sentence saying what a score means and what to do about it."""
+    per_100 = round(probability * 100)
+    head = f"About {per_100} in 100 customers like this are expected to leave in the next month."
+    if tier == "High":
+        return (
+            f"{head} That is above the {threshold:.0%} contact line, so retention outreach is "
+            "recommended."
+        )
+    if tier == "Medium":
+        return (
+            f"{head} That is above the average churn rate ({medium_cutoff:.0%}) but below the "
+            f"{threshold:.0%} contact line, so a low-cost nudge is enough."
+        )
+    return (
+        f"{head} That is below the average churn rate ({medium_cutoff:.0%}), so no action is "
+        "needed."
+    )
 
 
 def model_available(path: Path = CALIBRATED_MODEL_FILE) -> bool:
@@ -641,6 +716,35 @@ def to_csv_bytes(df: pd.DataFrame) -> bytes:
     with a leading apostrophe, so a customer ID that was a formula in the upload stays text.
     """
     return escape_formulas(df).to_csv(index=False).encode("utf-8")
+
+
+BATCH_COLUMN_LABELS: dict[str, str] = {
+    "rank": "Rank",
+    "customerID": "Customer",
+    "churn_probability": "Churn probability",
+    "risk_tier": "Risk",
+    "contact": "Contact?",
+    "reason_1": "Main reason",
+    "reason_2": "2nd reason",
+    "reason_3": "3rd reason",
+    "primary_action": "Recommended action",
+    "secondary_action": "Also",
+    "MonthlyCharges": "Monthly charges",
+    "InternetService": "Internet",
+    "PaymentMethod": "Payment method",
+    "tenure": "Tenure (months)",
+}
+
+
+def batch_template_csv() -> bytes:
+    """A one-row CSV in the exact upload format, for users to copy and fill in."""
+    example = make_customer(DEFAULT_CUSTOMER, customer_id="EXAMPLE-1")
+    return example.to_csv(index=False).encode("utf-8")
+
+
+def contact_list(risk: pd.DataFrame) -> pd.DataFrame:
+    """The customers to contact (High tier), in the ranked order of the full list."""
+    return risk[risk["contact"]].reset_index(drop=True)
 
 
 def sample_batch(path: Path = PROCESSED_DIR / "test.csv", n: int = 200) -> pd.DataFrame:

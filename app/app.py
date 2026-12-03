@@ -98,6 +98,10 @@ with st.sidebar:
     st.caption(helpers.provenance_caption(helpers.load_model_card()))
 
 st.title("📉 Churn Risk Dashboard")
+st.caption(
+    "Estimate how likely a telecom customer is to leave in the next month, why, and what to do "
+    "about it. Score one customer, or upload a CSV to rank many."
+)
 for notice in helpers.model_notices():
     (st.warning if notice.level == "warning" else st.info)(notice.message)
 tab_single, tab_batch, tab_insights = st.tabs(
@@ -106,22 +110,33 @@ tab_single, tab_batch, tab_insights = st.tabs(
 
 # --- Tab 1: single customer ------------------------------------------------------
 with tab_single:
-    st.subheader("Score one customer")
-    d = helpers.DEFAULT_CUSTOMER
     opts = helpers.FORM_OPTIONS
+    helpers.init_form_state(st.session_state)
 
-    def pick(label: str, col: str, container) -> object:
-        return container.selectbox(label, opts[col], index=opts[col].index(d[col]), key=col)
+    # Example buttons fill the form and score straight away (see helpers.apply_example).
+    hint, *example_cols = st.columns([3, 1.2, 1.2, 1.2], vertical_alignment="center")
+    hint.markdown("Start from an example, or fill in the details and press **Score customer**.")
+    for col, name in zip(example_cols, helpers.EXAMPLE_CUSTOMERS, strict=True):
+        col.button(
+            name,
+            key=f"example_{name}",
+            on_click=helpers.apply_example,
+            args=(st.session_state, name),
+            width="stretch",
+        )
+
+    def pick(label: str, col: str, container, **kwargs) -> object:
+        return container.selectbox(label, opts[col], key=col, **kwargs)
 
     with st.form("customer"):
-        c1, c2, c3 = st.columns(3)
+        c1, c2, c3, c4 = st.columns(4)
         c1.markdown("**Account**")
         inputs = {
             "tenure": c1.number_input(
                 "Tenure (months)",
                 0,
                 100,
-                int(d["tenure"]),
+                key="tenure",
                 help="Whole months, 0 to 100. 0 means signed up but not yet billed; only 11 such "
                 "customers are in the training data and none churned.",
             ),
@@ -129,36 +144,44 @@ with tab_single:
                 "Monthly charges",
                 0.0,
                 200.0,
-                float(d["MonthlyCharges"]),
                 step=5.0,
+                key="MonthlyCharges",
                 help="0 to 200. The training data runs from about 18 to 119.",
             ),
             "Contract": pick("Contract", "Contract", c1),
             "PaymentMethod": pick("Payment method", "PaymentMethod", c1),
             "PaperlessBilling": pick("Paperless billing", "PaperlessBilling", c1),
         }
-        c2.markdown("**Services**")
+        c2.markdown("**Internet services**")
         for label, col in [
             ("Internet service", "InternetService"),
             ("Online security", "OnlineSecurity"),
             ("Tech support", "TechSupport"),
             ("Online backup", "OnlineBackup"),
+        ]:
+            inputs[col] = pick(label, col, c2)
+        c3.markdown("**Phone and extras**")
+        for label, col in [
+            ("Phone service", "PhoneService"),
+            ("Multiple lines", "MultipleLines"),
             ("Device protection", "DeviceProtection"),
             ("Streaming TV", "StreamingTV"),
             ("Streaming movies", "StreamingMovies"),
         ]:
-            inputs[col] = pick(label, col, c2)
-        c3.markdown("**Customer**")
+            inputs[col] = pick(label, col, c3)
+        c4.markdown("**Customer**")
         for label, col in [
             ("Gender", "gender"),
-            ("Senior citizen (1 = yes)", "SeniorCitizen"),
+            ("Senior citizen", "SeniorCitizen"),
             ("Partner", "Partner"),
             ("Dependents", "Dependents"),
-            ("Phone service", "PhoneService"),
-            ("Multiple lines", "MultipleLines"),
         ]:
-            inputs[col] = pick(label, col, c3)
+            kwargs = (
+                {"format_func": lambda v: "Yes" if v else "No"} if col == "SeniorCitizen" else {}
+            )
+            inputs[col] = pick(label, col, c4, **kwargs)
         submitted = st.form_submit_button("Score customer", type="primary")
+    submitted = st.session_state.pop(helpers.SCORE_NOW_KEY, False) or submitted
 
     if submitted:
         try:
@@ -170,11 +193,12 @@ with tab_single:
             # Streamlit reruns this whole script on every click anywhere (for example in the
             # batch tab), so the finished result is kept in the session instead of being
             # recomputed, or lost, on each rerun.
-            result = helpers.score(model, customer).iloc[0]
-            alt = None
-            if inputs["Contract"] == "Month-to-month":
-                alt = helpers.what_if(model, customer, {"Contract": "One year"})
-            fig = helpers.customer_waterfall(model, customer)
+            with st.spinner("Scoring..."):
+                result = helpers.score(model, customer).iloc[0]
+                alt = None
+                if inputs["Contract"] == "Month-to-month":
+                    alt = helpers.what_if(model, customer, {"Contract": "One year"})
+                fig = helpers.customer_waterfall(model, customer)
             plt.close(fig)  # the figure object stays usable; this only frees pyplot's registry
             st.session_state["single_result"] = {
                 "result": result,
@@ -184,6 +208,15 @@ with tab_single:
     shown = st.session_state.get("single_result")
     if shown is not None:
         result, alt = shown["result"], shown["alt"]
+        st.divider()
+        st.info(
+            helpers.risk_summary(
+                result["churn_probability"],
+                result["risk_tier"],
+                model.threshold,
+                model.medium_cutoff,
+            )
+        )
         left, right = st.columns([1, 2])
         with left:
             st.metric("Churn probability", f"{result['churn_probability']:.0%}")
@@ -205,15 +238,28 @@ with tab_single:
                 )
                 st.caption("Model estimate, not a causal effect: test offers with a control group.")
         with right:
-            st.markdown("#### Why this score (SHAP, log-odds)")
+            st.markdown("#### What drives this score")
+            st.caption(
+                "Red bars push the risk up, blue bars pull it down (units are log-odds, the "
+                "model's internal scale)."
+            )
             st.pyplot(shown["fig"], clear_figure=False)
 
 # --- Tab 2: batch scoring ------------------------------------------------------------
 with tab_batch:
     st.subheader("Score a batch of customers")
-    st.write(
-        "Upload a CSV in the raw Telco format (`customerID` plus the 19 feature columns; "
-        "a `Churn` column is allowed and ignored), or try the sample."
+    st.markdown(
+        "1. Prepare a CSV with `customerID` plus the 19 customer columns (a `Churn` column is "
+        "allowed and ignored).\n"
+        "2. Upload it below, or press **Use sample** to see how it works.\n"
+        "3. Filter the ranked list, then download it."
+    )
+    st.download_button(
+        "Download a CSV template",
+        helpers.batch_template_csv(),
+        file_name="churn_upload_template.csv",
+        mime="text/csv",
+        help="One example row in exactly the format the upload expects.",
     )
     up_col, sample_col = st.columns([3, 1])
     # Changing the uploader's key is how Streamlit empties it, so the sample button can replace
@@ -235,6 +281,7 @@ with tab_batch:
             batch, risk = score_sample()
     except ValueError as err:
         st.error(f"Could not read the file: {err}")
+        st.caption("Not sure about the format? Download the CSV template above.")
     if batch is not None and risk is not None:
         counts = risk["risk_tier"].value_counts()
         m1, m2, m3, m4 = st.columns(4)
@@ -243,19 +290,34 @@ with tab_batch:
         m3.metric("Medium", f"{counts.get('Medium', 0):,}")
         m4.metric("Expected churners", f"{risk['churn_probability'].sum():,.0f}")
 
-        tiers = st.multiselect("Show tiers", ["High", "Medium", "Low"], default=["High"])
-        view = risk[risk["risk_tier"].isin(tiers)]
-        st.dataframe(
-            view,
-            hide_index=True,
-            width="stretch",
-            column_config={
-                "churn_probability": st.column_config.ProgressColumn(
-                    "Churn probability", min_value=0.0, max_value=1.0, format="%.2f"
-                )
-            },
+        tiers = st.multiselect(
+            "Show tiers",
+            ["High", "Medium", "Low"],
+            default=["High"],
+            help="High = contact; Medium = above-average risk; Low = everything else.",
         )
-        st.download_button(
+        view = risk[risk["risk_tier"].isin(tiers)]
+        if not tiers:
+            st.caption("Choose at least one tier to see customers.")
+        else:
+            st.caption(f"Showing {len(view):,} of {len(risk):,} customers, highest risk first.")
+        columns = {
+            col: st.column_config.Column(label)
+            for col, label in helpers.BATCH_COLUMN_LABELS.items()
+        }
+        columns["churn_probability"] = st.column_config.ProgressColumn(
+            "Churn probability", min_value=0.0, max_value=1.0, format="%.2f"
+        )
+        columns["contact"] = st.column_config.CheckboxColumn("Contact?")
+        st.dataframe(view, hide_index=True, width="stretch", column_config=columns)
+        dl_contact, dl_all = st.columns(2)
+        dl_contact.download_button(
+            "Download contact list (High risk only)",
+            helpers.to_csv_bytes(helpers.contact_list(risk)),
+            file_name="contact_list.csv",
+            mime="text/csv",
+        )
+        dl_all.download_button(
             "Download full ranked list (CSV)",
             helpers.to_csv_bytes(risk),
             file_name="customer_risk_list.csv",
