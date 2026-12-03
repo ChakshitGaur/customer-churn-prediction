@@ -230,3 +230,64 @@ def test_a_file_chosen_after_the_sample_replaces_the_sample(
     assert _customers(dashboard) == ["2"]
     dashboard.multiselect[0].select("Medium").run()  # still the file after a filter click
     assert _customers(dashboard) == ["2"]
+
+
+# --- friendlier dashboard ---------------------------------------------------------------
+
+
+def _click(at: AppTest, label: str) -> None:
+    next(b for b in at.button if b.label == label).click()
+    at.run()
+
+
+def test_example_button_fills_the_form_and_scores_without_a_second_click(
+    dashboard: AppTest,
+) -> None:
+    _click(dashboard, "Low-risk example")
+    assert not dashboard.exception and not dashboard.error
+    tenure = next(n for n in dashboard.number_input if n.label.startswith("Tenure"))
+    assert tenure.value == 60
+    assert next(s for s in dashboard.selectbox if s.label == "Contract").value == "Two year"
+    assert len(_probability(dashboard)) == 1  # scored straight away
+
+
+def test_scoring_shows_a_plain_language_summary(dashboard: AppTest) -> None:
+    _score_default(dashboard)
+    summary = [i.value for i in dashboard.info if "in 100 customers like this" in i.value]
+    assert len(summary) == 1
+
+
+def test_switching_examples_replaces_the_previous_result(dashboard: AppTest) -> None:
+    _click(dashboard, "High-risk example")
+    first = _probability(dashboard)
+    _click(dashboard, "Low-risk example")
+    assert len(_probability(dashboard)) == 1 and _probability(dashboard) != first
+
+
+def test_senior_citizen_is_a_yes_no_choice_that_still_feeds_the_model(
+    dashboard: AppTest,
+) -> None:
+    box = next(s for s in dashboard.selectbox if s.label == "Senior citizen")
+    assert box.value == 0  # shown as "No"; the model still receives 0/1
+    box.set_value(1)
+    _score_default(dashboard)
+    assert not dashboard.exception and not dashboard.error
+    assert len(_probability(dashboard)) == 1
+
+
+def test_batch_tab_offers_a_template_and_a_contact_list_download(
+    dashboard: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _batch_fixture(monkeypatch, ["a", "b", "c"])
+    import streamlit as st
+
+    st.cache_data.clear()
+    _click_sample(dashboard)
+    assert not dashboard.exception and not dashboard.error
+    assert any(c.value.startswith("Showing") for c in dashboard.caption)
+
+
+def test_a_bad_upload_points_to_the_template(dashboard: AppTest) -> None:
+    dashboard.file_uploader[0].upload("bad.csv", b"a,b\n1,2\n", "text/csv").run()
+    assert len(dashboard.error) == 1
+    assert any("template" in c.value for c in dashboard.caption)

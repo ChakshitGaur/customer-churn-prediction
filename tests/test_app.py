@@ -544,3 +544,75 @@ def test_the_real_data_still_parses_after_the_na_change() -> None:
         pytest.skip("needs data/raw")
     raw = helpers.read_csv_upload(config.RAW_DATA_FILE.read_bytes())
     assert len(helpers.prepare_batch(raw)) == len(raw)
+
+
+# --- friendlier dashboard: examples, summary, template, contact list ---------------------
+
+
+@pytest.mark.parametrize("name", list(helpers.EXAMPLE_CUSTOMERS))
+def test_every_example_customer_is_a_valid_form_entry(name: str) -> None:
+    example = helpers.EXAMPLE_CUSTOMERS[name]
+    assert set(example) == set(helpers.DEFAULT_CUSTOMER)
+    for col, options in helpers.FORM_OPTIONS.items():
+        assert example[col] in options, (name, col)
+    row = helpers.make_customer(helpers.normalise_form_inputs(example))
+    assert len(clean(row)) == 1
+
+
+def test_apply_example_fills_the_form_and_asks_to_score() -> None:
+    state: dict = {"tenure": 99, "unrelated": "keep"}
+    helpers.apply_example(state, "Low-risk example")
+    assert state["tenure"] == 60 and state["Contract"] == "Two year"
+    assert state["unrelated"] == "keep" and state[helpers.SCORE_NOW_KEY] is True
+    with pytest.raises(KeyError):
+        helpers.apply_example(state, "nope")
+
+
+def test_init_form_state_sets_defaults_but_never_overwrites_a_choice() -> None:
+    state: dict = {"tenure": 40}
+    helpers.init_form_state(state)
+    assert state["tenure"] == 40
+    assert state["Contract"] == helpers.DEFAULT_CUSTOMER["Contract"]
+    assert set(helpers.DEFAULT_CUSTOMER) <= set(state)
+
+
+def test_risk_summary_says_what_to_do_for_each_tier() -> None:
+    high = helpers.risk_summary(0.704, "High", 0.4003, 0.2654)
+    medium = helpers.risk_summary(0.30, "Medium", 0.4003, 0.2654)
+    low = helpers.risk_summary(0.04, "Low", 0.4003, 0.2654)
+    assert "About 70 in 100" in high and "40% contact line" in high and "outreach" in high
+    assert "About 30 in 100" in medium and "27%" in medium and "low-cost nudge" in medium
+    assert "About 4 in 100" in low and "no action" in low
+
+
+def test_batch_template_is_accepted_by_the_upload_path() -> None:
+    template = helpers.batch_template_csv()
+    parsed = helpers.read_csv_upload(template)
+    assert list(parsed.columns) == [config.ID_COL, *helpers.FEATURE_COLUMNS]
+    assert len(helpers.prepare_batch(parsed)) == 1
+
+
+def test_contact_list_keeps_only_contacts_in_ranked_order() -> None:
+    model, _, _ = _calibrated_toy()
+    risk = helpers.score(model, helpers.prepare_batch(_raw_batch(3)))
+    risk["contact"] = [True, False, True]
+    contacts = helpers.contact_list(risk)
+    assert contacts["customerID"].tolist() == risk.loc[[0, 2], "customerID"].tolist()
+    assert contacts["contact"].all() and contacts.index.tolist() == [0, 1]
+
+
+def test_every_labelled_batch_column_exists_in_the_risk_list() -> None:
+    model, _, _ = _calibrated_toy()
+    risk = helpers.score(model, helpers.prepare_batch(_raw_batch(3)))
+    assert set(helpers.BATCH_COLUMN_LABELS) <= set(risk.columns)
+
+
+@pytest.mark.skipif(not helpers.model_available(), reason="needs the trained model")
+def test_examples_land_in_their_labelled_risk_tier_on_the_real_model() -> None:
+    from src.models.predict import load_calibrated
+
+    model = load_calibrated()
+    for name, expected in [("High", "High"), ("Medium", "Medium"), ("Low", "Low")]:
+        example = helpers.EXAMPLE_CUSTOMERS[f"{name}-risk example"]
+        customer = clean(helpers.make_customer(helpers.normalise_form_inputs(example)))
+        assert helpers.score(model, customer).iloc[0]["risk_tier"] == expected, name
