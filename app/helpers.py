@@ -30,6 +30,7 @@ from src.config import (
     PROCESSED_DIR,
     RAW_DATA_FILE,
     TARGET_COL,
+    TOTAL_CHARGES_RATIO_RANGE,
 )
 from src.data.clean import clean
 from src.data.load import EXPECTED_COLUMNS
@@ -252,6 +253,120 @@ def provenance_caption(card: dict[str, Any] | None) -> str:
     return " · ".join(parts)
 
 
+INTERNET_ADDON_COLS: list[str] = [
+    "OnlineSecurity",
+    "OnlineBackup",
+    "DeviceProtection",
+    "TechSupport",
+    "StreamingTV",
+    "StreamingMovies",
+]
+
+
+def consistency_problems(
+    cats: dict[str, pd.Series],
+    tenure: pd.Series,
+    monthly: pd.Series,
+    total: pd.Series,
+) -> list[tuple[str, pd.Series]]:
+    """Combinations of fields that cannot both be true, as ``(message, row mask)`` pairs.
+
+    Each column is checked on its own elsewhere; this catches rows whose columns contradict each
+    other (internet add-ons without internet service, multiple lines without a phone, a total
+    that does not match tenure and monthly charges, part-months of tenure). The model scores
+    such rows without complaint, so they are rejected up front. The real Telco data has none.
+
+    Args:
+        cats: Stripped text for ``InternetService``, ``PhoneService``, ``MultipleLines`` and the
+            internet add-on columns, as strings (missing values as ``""``).
+        tenure: Numeric tenure in months (NaN where unparseable).
+        monthly: Numeric monthly charges.
+        total: Numeric total charges, with a blank already read as 0 for tenure-0 rows.
+
+    Returns:
+        One pair per rule that at least one row breaks; empty when everything is consistent.
+    """
+    found: list[tuple[str, pd.Series]] = []
+
+    def add(message: str, mask: pd.Series) -> None:
+        mask = mask.fillna(False).astype(bool)
+        if mask.any():
+            found.append((message, mask))
+
+    no_internet = cats["InternetService"] == "No"
+    none_text = "No internet service"
+    has_addon_but_no_internet = no_internet & pd.concat(
+        [cats[c] != none_text for c in INTERNET_ADDON_COLS], axis=1
+    ).any(axis=1)
+    add(
+        "'InternetService' is 'No' but an internet add-on (OnlineSecurity, OnlineBackup, "
+        "DeviceProtection, TechSupport, StreamingTV, StreamingMovies) is not 'No internet service'",
+        has_addon_but_no_internet,
+    )
+    internet_but_marked_none = ~no_internet & pd.concat(
+        [cats[c] == none_text for c in INTERNET_ADDON_COLS], axis=1
+    ).any(axis=1)
+    add(
+        "'InternetService' is not 'No' but an internet add-on says 'No internet service'",
+        internet_but_marked_none & (cats["InternetService"] != ""),
+    )
+    no_phone = cats["PhoneService"] == "No"
+    add(
+        "'PhoneService' is 'No' but 'MultipleLines' is not 'No phone service'",
+        no_phone & (cats["MultipleLines"] != "No phone service"),
+    )
+    add(
+        "'PhoneService' is 'Yes' but 'MultipleLines' is 'No phone service'",
+        (cats["PhoneService"] == "Yes") & (cats["MultipleLines"] == "No phone service"),
+    )
+    add("'tenure' must be a whole number of months", tenure.notna() & (tenure % 1 != 0))
+    add("'tenure' is 0 but 'TotalCharges' is above 0", (tenure == 0) & (total > 0))
+    add(
+        "'tenure' is above 0 and 'MonthlyCharges' is above 0 but 'TotalCharges' is 0",
+        (tenure > 0) & (monthly > 0) & (total == 0),
+    )
+    expected = tenure * monthly
+    ratio = total / expected.where(expected > 0)
+    low, high = TOTAL_CHARGES_RATIO_RANGE
+    add(
+        f"'TotalCharges' is not close to tenure x MonthlyCharges (expected {low:g} to {high:g} "
+        "times that amount)",
+        (ratio < low) | (ratio > high),
+    )
+    return found
+
+
+def _cats_from(frame: pd.DataFrame) -> dict[str, pd.Series]:
+    """Stripped, string-typed copies of the columns :func:`consistency_problems` compares."""
+    cols = ["InternetService", "PhoneService", "MultipleLines", *INTERNET_ADDON_COLS]
+    return {c: frame[c].astype("string").str.strip().fillna("") for c in cols}
+
+
+def normalise_form_inputs(inputs: dict[str, Any]) -> dict[str, Any]:
+    """Fill in the "not applicable" values the data uses when a service is absent.
+
+    A customer with no internet has "No internet service" for every add-on, and one with no
+    phone has "No phone service" for MultipleLines, never plain "No". The form's add-ons default
+    to "No", so picking "No" for internet or phone alone is unambiguous and is completed here.
+    A real contradiction (an add-on of "Yes" without internet) is left for
+    :func:`make_customer` to reject.
+
+    Args:
+        inputs: Form values; not modified.
+
+    Returns:
+        A copy with plain "No" replaced where the parent service is "No".
+    """
+    out = dict(inputs)
+    if out.get("InternetService") == "No":
+        for col in INTERNET_ADDON_COLS:
+            if out.get(col) == "No":
+                out[col] = "No internet service"
+    if out.get("PhoneService") == "No" and out.get("MultipleLines") == "No":
+        out["MultipleLines"] = "No phone service"
+    return out
+
+
 def make_customer(inputs: dict[str, Any], customer_id: str = "NEW-CUSTOMER") -> pd.DataFrame:
     """Build a one-row raw customer frame from form inputs.
 
@@ -259,7 +374,8 @@ def make_customer(inputs: dict[str, Any], customer_id: str = "NEW-CUSTOMER") -> 
     the data (ratio median 1.00 in EDA).
 
     Raises:
-        ValueError: If a required field is missing or a numeric value is negative.
+        ValueError: If a required field is missing, a numeric value is negative, or fields
+            contradict each other (see :func:`consistency_problems`).
     """
     row = dict(inputs)
     row.setdefault(
@@ -274,7 +390,15 @@ def make_customer(inputs: dict[str, Any], customer_id: str = "NEW-CUSTOMER") -> 
             raise ValueError(f"{col} must be a finite number")
         if value < 0:
             raise ValueError(f"{col} cannot be negative")
-    return pd.DataFrame([{ID_COL: customer_id, **{c: row[c] for c in FEATURE_COLUMNS}}])
+    frame = pd.DataFrame([{ID_COL: customer_id, **{c: row[c] for c in FEATURE_COLUMNS}}])
+    for message, _ in consistency_problems(
+        _cats_from(frame),
+        pd.to_numeric(frame["tenure"]),
+        pd.to_numeric(frame["MonthlyCharges"]),
+        pd.to_numeric(frame["TotalCharges"]),
+    ):
+        raise ValueError(message)
+    return frame
 
 
 NUMERIC_LIMITS: dict[str, float] = {
@@ -356,6 +480,12 @@ def _batch_problems(raw: pd.DataFrame) -> list[str]:
                 f"'{col}' has unrecognised values ({_examples(text[unknown])}) in "
                 f"{_where(raw, unknown)}. Allowed: {', '.join(allowed)}.{hint}"
             )
+
+    total = num["TotalCharges"].fillna(0)  # a blank is only allowed (above) for tenure 0
+    for message, mask in consistency_problems(
+        _cats_from(raw), num["tenure"], num["MonthlyCharges"], total
+    ):
+        problems.append(f"{message}, in {_where(raw, mask)}")
     return problems
 
 
@@ -371,7 +501,8 @@ def prepare_batch(raw: pd.DataFrame) -> pd.DataFrame:
     Raises:
         ValueError: On an empty file, missing columns, duplicate customer IDs, or invalid
             values (blank/non-numeric/negative/implausible numbers, ``SeniorCitizen`` not
-            0/1, or categories outside the training categories).
+            0/1, categories outside the training categories, or fields that contradict each
+            other such as internet add-ons without internet service).
     """
     if raw.empty:
         raise ValueError("The file has no rows")
@@ -382,9 +513,13 @@ def prepare_batch(raw: pd.DataFrame) -> pd.DataFrame:
     blank_id = raw[ID_COL].isna() | raw[ID_COL].astype("string").str.strip().eq("")
     if blank_id.any():
         raise ValueError(f"{int(blank_id.sum())} row(s) have a blank {ID_COL}")
-    raw[ID_COL] = raw[ID_COL].astype(str)
-    if raw[ID_COL].duplicated().any():
-        raise ValueError(f"Duplicate {ID_COL} values in the file")
+    raw[ID_COL] = raw[ID_COL].astype(str).str.strip()  # " A1 " and "A1" are the same customer
+    duplicated = raw[ID_COL].duplicated(keep=False)
+    if duplicated.any():
+        raise ValueError(
+            f"Duplicate {ID_COL} values in the file (spaces around an ID are ignored): "
+            f"{_examples(raw.loc[duplicated, ID_COL])}"
+        )
     raw = raw[[ID_COL, *FEATURE_COLUMNS]]
     problems = _batch_problems(raw)
     if problems:

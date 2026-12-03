@@ -398,3 +398,106 @@ def test_scored_batch_with_formula_ids_downloads_safely() -> None:
     text = helpers.to_csv_bytes(out).decode()
     assert "'=1+1" in text and "'@SUM(A1)" in text and "normal-1" in text
     assert not any(line.startswith(("=", "@")) for line in text.splitlines())
+
+
+# --- consistency checks ---------------------------------------------------------------
+
+NO_INTERNET = {c: "No internet service" for c in helpers.INTERNET_ADDON_COLS}
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        (
+            {"InternetService": "No", **NO_INTERNET, "OnlineSecurity": "Yes"},
+            "'InternetService' is 'No' but an internet add-on",
+        ),
+        ({"InternetService": "DSL", "TechSupport": "No internet service"}, "add-on says"),
+        ({"PhoneService": "No", "MultipleLines": "Yes"}, "'PhoneService' is 'No' but"),
+        ({"PhoneService": "Yes", "MultipleLines": "No phone service"}, "'PhoneService' is 'Yes'"),
+        ({"tenure": 12.5, "TotalCharges": 12.5 * 85.0}, "whole number of months"),
+        ({"tenure": 0, "TotalCharges": 5000.0}, "'tenure' is 0 but 'TotalCharges' is above 0"),
+        ({"tenure": 12, "TotalCharges": 0.0}, "but 'TotalCharges' is 0"),
+        ({"tenure": 60, "TotalCharges": 1.0}, "not close to tenure x MonthlyCharges"),
+        ({"tenure": 3, "TotalCharges": 100000.0}, "not close to tenure x MonthlyCharges"),
+    ],
+)
+def test_prepare_batch_rejects_contradictory_fields(changes: dict, message: str) -> None:
+    with pytest.raises(ValueError, match="customerID c0") as err:
+        helpers.prepare_batch(_raw_batch().assign(**changes))
+    assert message in str(err.value)
+
+
+def test_prepare_batch_accepts_consistent_no_internet_no_phone_and_zero_cost_customer() -> None:
+    raw = _raw_batch().assign(
+        InternetService="No",
+        PhoneService="No",
+        MultipleLines="No phone service",
+        **NO_INTERNET,
+    )
+    assert len(helpers.prepare_batch(raw)) == 3
+    free = _raw_batch().assign(MonthlyCharges=0.0, TotalCharges=0.0)  # tenure 3, $0/month
+    assert len(helpers.prepare_batch(free)) == 3
+
+
+def test_prepare_batch_reports_consistency_problems_with_the_other_problems() -> None:
+    raw = _raw_batch().assign(PhoneService="No", MultipleLines="Yes", Contract="Weekly")
+    with pytest.raises(ValueError) as err:
+        helpers.prepare_batch(raw)
+    assert "Contract" in str(err.value) and "'PhoneService' is 'No' but" in str(err.value)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"InternetService": "No", "OnlineSecurity": "Yes"},
+        {"PhoneService": "No", "MultipleLines": "Yes"},
+        {"tenure": 0, "TotalCharges": 5000.0},
+        {"tenure": 60, "TotalCharges": 1.0},
+    ],
+)
+def test_make_customer_rejects_contradictory_form_inputs(changes: dict) -> None:
+    with pytest.raises(ValueError):
+        helpers.make_customer({**helpers.DEFAULT_CUSTOMER, **changes})
+
+
+def test_make_customer_accepts_zero_monthly_charges() -> None:
+    row = helpers.make_customer({**helpers.DEFAULT_CUSTOMER, "MonthlyCharges": 0.0})
+    assert row["TotalCharges"].iloc[0] == 0.0
+
+
+def test_ids_that_differ_only_by_spaces_are_duplicates_not_silently_dropped() -> None:
+    raw = _raw_batch().assign(customerID=[" c0 ", "c0", "c2"])
+    with pytest.raises(ValueError, match="Duplicate customerID.*'c0'"):
+        helpers.prepare_batch(raw)
+
+
+def test_padded_ids_are_stripped_when_unique() -> None:
+    out = helpers.prepare_batch(_raw_batch().assign(customerID=[" c0", "c1 ", "c2"]))
+    assert out["customerID"].tolist() == ["c0", "c1", "c2"]
+
+
+@pytest.mark.skipif(not config.RAW_DATA_FILE.exists(), reason="needs data/raw")
+def test_real_telco_data_passes_every_consistency_check() -> None:
+    """Guards against the new rules rejecting genuine customers."""
+    raw = helpers.read_csv_upload(config.RAW_DATA_FILE.read_bytes())
+    assert len(helpers.prepare_batch(raw)) == len(raw)
+
+
+def test_normalise_form_inputs_completes_plain_no_but_keeps_real_contradictions() -> None:
+    form = {  # the default customer streams TV: a real contradiction without internet
+        **helpers.DEFAULT_CUSTOMER,
+        "InternetService": "No",
+        "PhoneService": "No",
+        "StreamingTV": "No",
+    }
+    out = helpers.normalise_form_inputs(form)
+    assert all(out[c] == "No internet service" for c in helpers.INTERNET_ADDON_COLS)
+    assert out["MultipleLines"] == "No phone service"
+    assert form["OnlineSecurity"] == "No"  # input not modified
+    assert helpers.make_customer(out).shape[0] == 1
+    contradiction = helpers.normalise_form_inputs({**form, "TechSupport": "Yes"})
+    assert contradiction["TechSupport"] == "Yes"
+    with pytest.raises(ValueError, match="add-on"):
+        helpers.make_customer(contradiction)
+    assert helpers.normalise_form_inputs(helpers.DEFAULT_CUSTOMER) == helpers.DEFAULT_CUSTOMER
