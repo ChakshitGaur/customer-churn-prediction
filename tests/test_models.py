@@ -747,3 +747,69 @@ def test_logreg_candidate_has_headroom_for_saga_tuning() -> None:
     # the 40 tuning configurations; a lower limit brings the ConvergenceWarnings back.
     _, y = _toy_xy()
     assert candidate_models(y)["logreg"].get_params()["max_iter"] >= 10_000
+
+
+# --- top_reasons: vectorised implementation ---------------------------------------------
+
+
+def _feature_frame(n: int, rng: np.random.Generator) -> pd.DataFrame:
+    """``n`` complete raw customers with varied tenure, charges and contract."""
+    from app import helpers
+    from src.data.clean import clean
+
+    base = clean(helpers.make_customer(helpers.DEFAULT_CUSTOMER)).drop(columns=["customerID"])
+    X = pd.concat([base] * n, ignore_index=True)
+    X["tenure"] = rng.integers(1, 72, n).astype(float)
+    X["MonthlyCharges"] = rng.uniform(20, 110, n)
+    X["TotalCharges"] = X["tenure"] * X["MonthlyCharges"]
+    X["Contract"] = rng.choice(["Month-to-month", "One year", "Two year"], n)
+    return X
+
+
+def _reference_top_reasons(grouped: pd.DataFrame, X: pd.DataFrame, k: int) -> list[list[str]]:
+    """The obvious per-row version (strongest positive first, ties by column order)."""
+    from src.explain.shap_analysis import _display_values, _format_value
+
+    shown = _display_values(X)
+    out = []
+    for i in range(len(grouped)):
+        row = grouped.iloc[i]
+        ranked = sorted((j for j, v in enumerate(row) if v > 0), key=lambda j: (-row.iloc[j], j))
+        names = [grouped.columns[j] for j in ranked[:k]]
+        out.append([f"{f} = {_format_value(f, shown.at[i, f])}" for f in names])
+    return out
+
+
+@pytest.mark.parametrize("k", [1, 3, 8, 50])
+def test_top_reasons_matches_a_plain_per_row_reference(k: int) -> None:
+    rng = np.random.default_rng(config.SEED)
+    X = _feature_frame(60, rng)
+    cols = ["tenure", "MonthlyCharges", "Contract", "TotalCharges"]
+    # Values include exact ties, zeros, negatives and a row with no positive value at all.
+    grouped = pd.DataFrame(
+        rng.choice([-1.0, 0.0, 0.5, 0.5, 1.0, 2.0], size=(60, len(cols))), columns=cols
+    )
+    grouped.iloc[0] = -1.0
+    assert top_reasons(grouped, X, k=k) == _reference_top_reasons(grouped, X, k)
+
+
+def test_top_reasons_counts_only_risk_increasing_features_and_orders_them() -> None:
+    X = _feature_frame(2, np.random.default_rng(config.SEED))
+    X["tenure"] = [3.0, 40.0]
+    X["Contract"] = ["Month-to-month", "Two year"]
+    grouped = pd.DataFrame({"tenure": [0.4, -0.2], "Contract": [0.9, -0.5]})
+    assert top_reasons(grouped, X, k=3) == [["Contract = Month-to-month", "tenure = 3 months"], []]
+
+
+def test_top_reasons_scores_thousands_of_rows_quickly() -> None:
+    """Regression guard: this took about 0.6 ms a row before it was vectorised."""
+    import time
+
+    rng = np.random.default_rng(config.SEED)
+    n = 20_000
+    X = _feature_frame(n, rng)
+    grouped = pd.DataFrame(rng.normal(size=(n, X.shape[1])), columns=list(X.columns))  # all 19
+    start = time.perf_counter()
+    reasons = top_reasons(grouped, X, k=3)
+    assert len(reasons) == n
+    assert time.perf_counter() - start < 5.0  # the old loop needed about 12 s here

@@ -114,12 +114,22 @@ def top_reasons(grouped: pd.DataFrame, X: pd.DataFrame, k: int = 3) -> list[list
     Returns:
         One list per customer, e.g. ``["Contract = Month-to-month", "tenure = 2 months"]``.
     """
-    shown = _display_values(X)
+    shown = _display_values(X)[list(grouped.columns)].to_numpy(dtype=object)
+    names = list(grouped.columns)
+    values = grouped.to_numpy(dtype=float)
+    # One sort for every customer at once (this used to sort each row with pandas, which took
+    # about 0.6 ms a row). Only positive values count, strongest first, ties by column order.
+    order = np.argsort(-values, axis=1, kind="stable")[:, :k]
+    positive = np.take_along_axis(values, order, axis=1) > 0
     reasons: list[list[str]] = []
-    for i in range(len(grouped)):
-        row = grouped.iloc[i]
-        top = row[row > 0].sort_values(ascending=False).head(k)
-        reasons.append([f"{f} = {_format_value(f, shown.at[i, f])}" for f in top.index])
+    for i in range(len(values)):
+        reasons.append(
+            [
+                f"{names[j]} = {_format_value(names[j], shown[i, j])}"
+                for j, keep in zip(order[i], positive[i], strict=True)
+                if keep
+            ]
+        )
     return reasons
 
 
