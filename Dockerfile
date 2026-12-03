@@ -1,5 +1,5 @@
 # Dashboard image. The data and model are NOT baked in (they are not in the repository):
-# the first run downloads the dataset and trains the model, which takes about 2 minutes.
+# the first run downloads the dataset and trains the model, which takes a few minutes.
 #
 #   docker build -t churn-dashboard .
 #   docker run --rm -p 8501:8501 -v churn-artifacts:/app/models -v churn-data:/app/data \
