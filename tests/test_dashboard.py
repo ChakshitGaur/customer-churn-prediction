@@ -173,3 +173,60 @@ def test_insights_tab_carries_the_snapshot_data_caveat(dashboard: AppTest) -> No
 def test_tenure_field_explains_its_range_and_zero(dashboard: AppTest) -> None:
     tenure = next(n for n in dashboard.number_input if n.label.startswith("Tenure"))
     assert tenure.help and "0 to 100" in tenure.help and "not yet billed" in tenure.help
+
+
+def _batch_fixture(monkeypatch: pytest.MonkeyPatch, sample_ids: list[str]) -> bytes:
+    """Patch the sample to ``sample_ids`` customers and return a 2-customer upload as CSV bytes."""
+    import pandas as pd
+
+    from src import config
+
+    row = helpers.make_customer(helpers.DEFAULT_CUSTOMER).iloc[0]
+
+    def frame(ids: list[str]) -> pd.DataFrame:
+        return pd.DataFrame([row] * len(ids)).assign(**{config.ID_COL: ids})
+
+    monkeypatch.setattr(helpers, "sample_batch", lambda *a, **k: frame(sample_ids))
+    return frame(["u1", "u2"]).to_csv(index=False).encode()
+
+
+def _customers(at: AppTest) -> list[str]:
+    return [m.value for m in at.metric if m.label == "Customers"]
+
+
+def _click_sample(at: AppTest) -> None:
+    next(b for b in at.button if b.label.startswith("Use sample")).click()
+    at.run()
+
+
+def test_sample_button_replaces_a_file_that_is_already_loaded(
+    dashboard: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import streamlit as st
+
+    csv = _batch_fixture(monkeypatch, ["a", "b", "c"])
+    st.cache_data.clear()
+    dashboard.file_uploader[0].upload("mine.csv", csv, "text/csv").run()
+    assert _customers(dashboard) == ["2"]  # the uploaded file
+    _click_sample(dashboard)
+    assert not dashboard.exception and not dashboard.error
+    assert _customers(dashboard) == ["3"]  # now the sample, not the old file
+    assert dashboard.file_uploader[0].value is None  # and the uploader no longer shows the file
+    dashboard.multiselect[0].select("Medium").run()  # a filter click keeps showing the sample
+    assert _customers(dashboard) == ["3"]
+
+
+def test_a_file_chosen_after_the_sample_replaces_the_sample(
+    dashboard: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import streamlit as st
+
+    csv = _batch_fixture(monkeypatch, ["a", "b", "c"])
+    st.cache_data.clear()
+    _click_sample(dashboard)
+    assert _customers(dashboard) == ["3"]
+    dashboard.file_uploader[0].upload("mine.csv", csv, "text/csv").run()
+    assert not dashboard.exception and not dashboard.error
+    assert _customers(dashboard) == ["2"]
+    dashboard.multiselect[0].select("Medium").run()  # still the file after a filter click
+    assert _customers(dashboard) == ["2"]
