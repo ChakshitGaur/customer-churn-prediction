@@ -216,15 +216,22 @@ with tab_batch:
         "a `Churn` column is allowed and ignored), or try the sample."
     )
     up_col, sample_col = st.columns([3, 1])
-    upload = up_col.file_uploader("Customer CSV", type="csv")
-    use_sample = sample_col.button("Use sample (200 test customers)")
+    # Changing the uploader's key is how Streamlit empties it, so the sample button can replace
+    # a file that is already loaded (an upload used to win silently over the button).
+    uploader_key = f"batch_upload_{st.session_state.get('uploader_generation', 0)}"
+    upload = up_col.file_uploader("Customer CSV", type="csv", key=uploader_key)
+    if sample_col.button("Use sample (200 test customers)"):
+        st.session_state["batch_sample"] = True
+        st.session_state["uploader_generation"] = st.session_state.get("uploader_generation", 0) + 1
+        st.rerun()
+    if upload is not None:
+        st.session_state["batch_sample"] = False  # a newly chosen file replaces the sample
 
     batch = risk = None
     try:
         if upload is not None:
             batch, risk = score_upload(upload.getvalue())
-        elif use_sample or st.session_state.get("batch_sample"):
-            st.session_state["batch_sample"] = True
+        elif st.session_state.get("batch_sample"):
             batch, risk = score_sample()
     except ValueError as err:
         st.error(f"Could not read the file: {err}")
