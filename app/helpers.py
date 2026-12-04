@@ -583,7 +583,13 @@ def prepare_batch(raw: pd.DataFrame) -> pd.DataFrame:
         raise ValueError("The file has no rows")
     missing = [c for c in [ID_COL, *FEATURE_COLUMNS] if c not in raw.columns]
     if missing:
-        raise ValueError(f"Missing columns: {missing}")
+        shown = ", ".join(missing[:5]) + (
+            f" and {len(missing) - 5} more" if len(missing) > 5 else ""
+        )
+        raise ValueError(
+            f"Missing columns: {shown}. Check that the header row matches the template "
+            "(spelling and capital letters matter)."
+        )
     raw = raw.copy()
     blank_id = raw[ID_COL].isna() | raw[ID_COL].astype("string").str.strip().eq("")
     if blank_id.any():

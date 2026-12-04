@@ -83,17 +83,18 @@ model = get_model()
 with st.sidebar:
     st.header("About")
     st.write(
-        f"Calibrated **{model.name}** model trained on the IBM Telco churn data. "
-        "Scores are monthly churn probabilities."
+        f"A **{model.name}** machine-learning model trained on the IBM Telco churn data. "
+        "Each score is the chance (0-100%) that a customer leaves within a month."
     )
     st.markdown(
-        f"- **High**: probability ≥ {model.threshold:.3f} → contact\n"
-        f"- **Medium**: ≥ {model.medium_cutoff:.3f} (above-average risk)\n"
+        f"- **High**: chance of leaving ≥ {model.threshold:.0%}, so contact them\n"
+        f"- **Medium**: ≥ {model.medium_cutoff:.0%}, above-average risk\n"
         f"- **Low**: everything else"
     )
     st.caption(
-        "Business costs are placeholders in `src/config.py`. "
-        "Reasons come from SHAP; actions from `src/models/recommend.py`."
+        "Costs and savings used for profit estimates are placeholders: replace them in "
+        "`src/config.py`. Reasons come from SHAP, a method that shows which facts pushed the "
+        "score up or down."
     )
     st.caption(helpers.provenance_caption(helpers.load_model_card()))
 
@@ -240,8 +241,8 @@ with tab_single:
         with right:
             st.markdown("#### What drives this score")
             st.caption(
-                "Red bars push the risk up, blue bars pull it down (units are log-odds, the "
-                "model's internal scale)."
+                "Red bars push the risk up, blue bars pull it down (the numbers are the "
+                "model's own internal scale, so compare bar sizes rather than reading values)."
             )
             st.pyplot(shown["fig"], clear_figure=False)
 
