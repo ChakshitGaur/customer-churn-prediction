@@ -11,6 +11,8 @@ because SHAP values are additive.
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -54,6 +56,12 @@ FEATURE_LABELS: dict[str, str] = {
     "Dependents": "Dependents",
 }
 _YES_NO: dict[str, str] = {"0": "No", "1": "Yes"}
+
+# Columns that are never shown to a person as a reason for a score. Gender is not something a
+# retention team can act on and should not be presented as why a customer is at risk. The model
+# still uses it (the fairness audit in src/models/fairness.py reports its effect); this only
+# controls what is displayed.
+HIDDEN_FROM_REASONS: frozenset[str] = frozenset({"gender"})
 
 
 def pretty_reason(reason: str) -> str:
@@ -141,22 +149,33 @@ def _format_value(feature: str, value: object) -> str:
     return str(value)
 
 
-def top_reasons(grouped: pd.DataFrame, X: pd.DataFrame, k: int = 3) -> list[list[str]]:
+def top_reasons(
+    grouped: pd.DataFrame,
+    X: pd.DataFrame,
+    k: int = 3,
+    hidden: Collection[str] = HIDDEN_FROM_REASONS,
+) -> list[list[str]]:
     """Top ``k`` risk-increasing reasons per customer, in plain language.
 
-    Only features that push churn risk **up** (positive SHAP) count as reasons.
+    Only features that push churn risk **up** (positive SHAP) count as reasons. Columns in
+    ``hidden`` (gender, by default) are skipped, so the reasons come from the next-strongest
+    factors instead.
 
     Args:
         grouped: Output of :func:`group_shap`, aligned row-by-row with ``X``.
         X: The same raw rows used to compute the SHAP values.
         k: Number of reasons per customer.
+        hidden: Columns never to name as a reason; pass ``()`` to allow every column.
 
     Returns:
         One list per customer, e.g. ``["Contract = Month-to-month", "tenure = 2 months"]``.
     """
     shown = _display_values(X)[list(grouped.columns)].to_numpy(dtype=object)
     names = list(grouped.columns)
-    values = grouped.to_numpy(dtype=float)
+    values = grouped.to_numpy(dtype=float).copy()
+    for j, name in enumerate(names):
+        if name in hidden:
+            values[:, j] = -np.inf  # can never rank, and is not positive
     # One sort for every customer at once (this used to sort each row with pandas, which took
     # about 0.6 ms a row). Only positive values count, strongest first, ties by column order.
     order = np.argsort(-values, axis=1, kind="stable")[:, :k]

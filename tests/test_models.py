@@ -844,3 +844,56 @@ def test_pretty_waterfall_labels_are_worded_for_people() -> None:
     raw = plot_customer_waterfall(grouped, X, 0.0, 0)  # the saved report figures keep raw labels
     assert any(" = " in t.get_text() for ax in raw.axes for t in ax.get_yticklabels())
     assert len(_display_values(X)) == 1
+
+
+# --- hiding gender from reasons -----------------------------------------------------------
+
+
+def test_gender_is_hidden_from_reasons_by_decision() -> None:
+    from src.explain.shap_analysis import HIDDEN_FROM_REASONS
+
+    assert frozenset({"gender"}) == HIDDEN_FROM_REASONS
+
+
+def test_top_reasons_skips_hidden_columns_and_uses_the_next_strongest_factors() -> None:
+    X = _feature_frame(3, np.random.default_rng(config.SEED))
+    X["tenure"] = [3.0, 3.0, 3.0]
+    X["Contract"] = "Month-to-month"
+    X["gender"] = "Female"
+    grouped = pd.DataFrame(
+        {
+            "gender": [9.0, 0.4, -1.0],  # strongest in row 0, the only positive in row 1
+            "Contract": [0.5, -0.2, -0.3],
+            "tenure": [0.3, -0.1, -0.2],
+        }
+    )
+    hidden = top_reasons(grouped, X, k=3)
+    assert hidden == [["Contract = Month-to-month", "tenure = 3 months"], [], []]
+    shown = top_reasons(grouped, X, k=3, hidden=())  # the switch can be turned off
+    assert shown[0][0] == "gender = Female" and shown[1] == ["gender = Female"]
+    assert grouped.loc[0, "gender"] == 9.0  # the input is not modified
+
+
+def test_customer_chart_has_no_gender_bar_but_still_adds_up() -> None:
+    from app import helpers as h
+    from src.explain.shap_analysis import compute_shap, group_shap
+
+    model, X, _ = _calibrated_toy()
+    customer = X.iloc[[0]].copy()
+    customer.insert(0, "customerID", "A")
+    captured = {}
+
+    def fake_plot(grouped, X_, base_value, **kwargs):  # type: ignore[no-untyped-def]
+        captured.update(grouped=grouped, base=base_value)
+        return h.Figure()
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(h, "plot_customer_waterfall", fake_plot)
+        h.customer_waterfall(model, customer)
+    sv = compute_shap(model.raw, X.iloc[[0]].reset_index(drop=True))
+    full = group_shap(sv)
+    assert "gender" in full.columns  # the model does use it
+    assert "gender" not in captured["grouped"].columns
+    total_before = float(np.ravel(sv.base_values)[0]) + float(full.iloc[0].sum())
+    total_after = captured["base"] + float(captured["grouped"].iloc[0].sum())
+    assert total_after == pytest.approx(total_before)  # the bars still add up to the score

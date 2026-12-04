@@ -748,3 +748,16 @@ def test_every_insight_figure_and_metric_has_a_plain_explanation() -> None:
     assert {"Test PR-AUC", "vs baseline", "Top-10% lift", "Profit / 1,000 customers"} <= set(
         helpers.METRIC_HELP
     )
+
+
+def test_risk_list_never_names_gender_as_a_reason() -> None:
+    model, _, _ = _calibrated_toy()
+    raw = _raw_batch(40)
+    raw["gender"] = ["Male", "Female"] * 20
+    raw["tenure"] = np.arange(1, 41, dtype=float)
+    raw["TotalCharges"] = raw["tenure"] * raw["MonthlyCharges"]
+    risk = helpers.score(model, helpers.prepare_batch(raw))
+    cols = ["reason_1", "reason_2", "reason_3"]
+    assert not pd.concat([risk[c] for c in cols]).str.startswith("gender").any()
+    shown = helpers.batch_view(risk)[cols]
+    assert not shown.apply(lambda col: col.str.startswith("Gender")).any().any()
