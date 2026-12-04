@@ -125,7 +125,10 @@ def test_form_rejects_an_addon_without_internet_with_a_clear_message(dashboard: 
     next(b for b in dashboard.button if b.label == "Score customer").click()
     dashboard.run()
     assert not dashboard.exception
-    assert len(dashboard.error) == 1 and "internet add-on" in dashboard.error[0].value
+    assert len(dashboard.error) == 1
+    message = dashboard.error[0].value
+    assert "Tech support" in message and "Streaming TV" in message  # names the fields to change
+    assert "choose an internet service" in message
     assert not [m for m in dashboard.metric if m.label == "Churn probability"]
 
 
@@ -291,3 +294,56 @@ def test_a_bad_upload_points_to_the_template(dashboard: AppTest) -> None:
     dashboard.file_uploader[0].upload("bad.csv", b"a,b\n1,2\n", "text/csv").run()
     assert len(dashboard.error) == 1
     assert any("template" in c.value for c in dashboard.caption)
+
+
+# --- third-party review fixes ------------------------------------------------------------
+
+
+def test_score_button_is_offered_at_the_top_of_the_form_too(dashboard: AppTest) -> None:
+    assert len([b for b in dashboard.button if b.label == "Score customer"]) == 2
+
+
+def test_the_top_score_button_scores_like_the_bottom_one(dashboard: AppTest) -> None:
+    [b for b in dashboard.button if b.label == "Score customer"][0].click()
+    dashboard.run()
+    assert not dashboard.exception and not dashboard.error
+    assert len(_probability(dashboard)) == 1
+
+
+def test_result_is_summarised_under_the_form_button_for_phone_users(dashboard: AppTest) -> None:
+    _score_default(dashboard)
+    notes = [c.value for c in dashboard.caption if c.value.startswith("Latest result:")]
+    assert len(notes) == 1 and "shown above" in notes[0]
+
+
+def test_tenure_zero_shows_a_caution_next_to_the_score(dashboard: AppTest) -> None:
+    next(n for n in dashboard.number_input if n.label.startswith("Tenure")).set_value(0)
+    _score_default(dashboard)
+    assert not dashboard.exception and not dashboard.error
+    assert any("not been billed" in w.value for w in dashboard.warning)
+
+
+def test_no_caution_for_an_ordinary_tenure(dashboard: AppTest) -> None:
+    _score_default(dashboard)
+    assert not [w for w in dashboard.warning if "not been billed" in w.value]
+
+
+def test_reasons_are_worded_for_people_not_column_names(dashboard: AppTest) -> None:
+    _score_default(dashboard)
+    shown = " ".join(m.value for m in dashboard.markdown)
+    assert "PaymentMethod =" not in shown and "InternetService =" not in shown
+
+
+def test_insight_metrics_are_explained(dashboard: AppTest) -> None:
+    from app import helpers as h
+
+    insights_labels = set(h.headline_metrics(h.load_insights()))
+    assert insights_labels <= set(h.METRIC_HELP)
+
+
+def test_long_contract_explains_why_there_is_no_what_if(dashboard: AppTest) -> None:
+    next(s for s in dashboard.selectbox if s.label == "Contract").select("Two year")
+    _score_default(dashboard)
+    assert not dashboard.exception and not dashboard.error
+    assert not [m for m in dashboard.metric if m.label == "On a 1-year contract"]
+    assert any("only shown for month-to-month" in c.value for c in dashboard.caption)

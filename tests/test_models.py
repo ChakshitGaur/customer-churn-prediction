@@ -254,7 +254,7 @@ def test_recommend_actions_by_tier() -> None:
     primary, secondary = recommend_actions(reasons, "High")
     assert primary == ACTION_RULES[("Contract", "Month-to-month")]
     assert secondary == ACTION_RULES[("tenure", None)]
-    assert recommend_actions(reasons, "Medium") == (f"{MEDIUM_ACTION} Contract", "")
+    assert recommend_actions(reasons, "Medium") == (f"{MEDIUM_ACTION} their contract options", "")
     assert recommend_actions(reasons, "Low") == (NO_ACTION, "")
     assert recommend_actions([], "High") == (NO_ACTION, "")
     assert recommend_actions(["gender = Male"], "High") == (DEFAULT_ACTION, "")
@@ -813,3 +813,34 @@ def test_top_reasons_scores_thousands_of_rows_quickly() -> None:
     reasons = top_reasons(grouped, X, k=3)
     assert len(reasons) == n
     assert time.perf_counter() - start < 5.0  # the old loop needed about 12 s here
+
+
+def test_medium_action_talks_about_a_topic_in_plain_words() -> None:
+    from src.models.recommend import NEUTRAL_TOPIC, TOPIC_PHRASES
+
+    cases = {
+        "PaymentMethod = Electronic check": "their payment options",
+        "TechSupport = No": "the security and support add-ons",
+        "tenure = 2 months": "getting the most from the service",
+    }
+    for reason, topic in cases.items():
+        assert recommend_actions([reason], "Medium") == (f"{MEDIUM_ACTION} {topic}", "")
+    # A demographic column never shapes the message: it gets a neutral check-in.
+    for demographic in ("gender = Female", "SeniorCitizen = 1", "Partner = Yes"):
+        assert recommend_actions([demographic], "Medium")[0].endswith(NEUTRAL_TOPIC)
+    assert all(not phrase.startswith(("gender", "Senior")) for phrase in TOPIC_PHRASES.values())
+
+
+def test_pretty_waterfall_labels_are_worded_for_people() -> None:
+    from src.explain.shap_analysis import _display_values, plot_customer_waterfall
+
+    rng = np.random.default_rng(config.SEED)
+    X = _feature_frame(1, rng)
+    X["Contract"] = "Month-to-month"
+    grouped = pd.DataFrame({"Contract": [0.5], "tenure": [0.2], "PaymentMethod": [0.1]})
+    fig = plot_customer_waterfall(grouped, X, 0.0, 0, pretty_labels=True)
+    texts = {t.get_text() for ax in fig.axes for t in ax.get_yticklabels()}
+    assert "Contract: Month-to-month" in texts and not any(" = " in t for t in texts)
+    raw = plot_customer_waterfall(grouped, X, 0.0, 0)  # the saved report figures keep raw labels
+    assert any(" = " in t.get_text() for ax in raw.axes for t in ax.get_yticklabels())
+    assert len(_display_values(X)) == 1

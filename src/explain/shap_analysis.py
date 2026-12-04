@@ -31,6 +31,46 @@ from src.features.pipeline import CATEGORICAL_FEATURES  # noqa: E402
 UNITS: dict[str, str] = {"tenure": " months", "MonthlyCharges": "/month", "TotalCharges": " total"}
 
 
+# Plain names for the dataset's column names, for anything a customer-facing screen shows.
+FEATURE_LABELS: dict[str, str] = {
+    "tenure": "Tenure",
+    "MonthlyCharges": "Monthly charges",
+    "TotalCharges": "Total charges",
+    "Contract": "Contract",
+    "PaymentMethod": "Payment method",
+    "PaperlessBilling": "Paperless billing",
+    "InternetService": "Internet service",
+    "OnlineSecurity": "Online security",
+    "OnlineBackup": "Online backup",
+    "DeviceProtection": "Device protection",
+    "TechSupport": "Tech support",
+    "StreamingTV": "Streaming TV",
+    "StreamingMovies": "Streaming movies",
+    "PhoneService": "Phone service",
+    "MultipleLines": "Multiple lines",
+    "gender": "Gender",
+    "SeniorCitizen": "Senior citizen",
+    "Partner": "Partner",
+    "Dependents": "Dependents",
+}
+_YES_NO: dict[str, str] = {"0": "No", "1": "Yes"}
+
+
+def pretty_reason(reason: str) -> str:
+    """Reword ``"PaymentMethod = Electronic check"`` as ``"Payment method: Electronic check"``.
+
+    Text that is not in ``feature = value`` form (an empty reason, say) is returned unchanged,
+    and a column with no entry in :data:`FEATURE_LABELS` keeps its own name.
+    """
+    feature, sep, value = reason.partition(" = ")
+    if not sep:
+        return reason
+    feature, value = feature.strip(), value.strip()
+    if feature == "SeniorCitizen":
+        value = _YES_NO.get(value, value)
+    return f"{FEATURE_LABELS.get(feature, feature)}: {value}"
+
+
 def original_feature(col: str) -> str:
     """Map a transformed column name back to its source feature.
 
@@ -164,11 +204,18 @@ def plot_customer_waterfall(
     row: int,
     max_display: int = 10,
     title: str = "",
+    pretty_labels: bool = False,
 ) -> Figure:
-    """Waterfall of one customer's grouped SHAP values, labelled with their raw values."""
+    """Waterfall of one customer's grouped SHAP values, labelled with their raw values.
+
+    ``pretty_labels`` words the labels for people ("Payment method: Electronic check"); the
+    default keeps the column names the saved report figures use.
+    """
     shown = _display_values(X)
     values = grouped.iloc[row]
     labels = [f"{f} = {_format_value(f, shown.at[row, f])}" for f in values.index]
+    if pretty_labels:
+        labels = [pretty_reason(label) for label in labels]
     exp = shap.Explanation(values=values.to_numpy(), base_values=base_value, feature_names=labels)
     shap.plots.waterfall(exp, max_display=max_display, show=False)
     fig = plt.gcf()
