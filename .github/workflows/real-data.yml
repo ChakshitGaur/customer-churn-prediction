@@ -26,6 +26,7 @@ on:
     paths:
       - ".github/workflows/real-data.yml"
       - "src/models/health.py"
+      - "tests/test_real_model_app.py"
 
 concurrency:
   group: real-data-${{ github.ref }}
@@ -66,6 +67,10 @@ jobs:
       - name: Check the outputs
         shell: bash
         run: python -m src.models.health 2>&1 | tee health.log
+
+      # Scores real customers with the real model through the dashboard's own code.
+      - name: Check scoring with the real model
+        run: python -m pytest tests/test_real_model_app.py -p no:cacheprovider
 
       - name: Simulate a failure (test of the alerting)
         if: inputs.simulate_failure

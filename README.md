@@ -13,6 +13,31 @@ budget at random **loses 3,300**.
 > the numbers below are likely optimistic. Details and a sensitivity check:
 > [reports/final_report.md, section 6](reports/final_report.md).
 
+## Quick start (plain language)
+
+What this does: it studies past telecom customers, learns who tends to leave, and gives a
+ranked list of who to contact, why, and what to offer. You need Python 3.12 or newer.
+
+```bash
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+python -m pip install -r requirements.txt
+python -m src.data.download      # fetches the public dataset (checksum-verified)
+python -m src.pipeline           # trains the model, about 1-5 minutes
+python -m streamlit run app/app.py   # opens the dashboard at http://localhost:8501
+```
+
+In the dashboard, press an example button (High, Medium or Low risk) to see a score, the top
+reasons and a suggested action, or upload a CSV on the **Batch scoring** tab.
+
+| Term | Meaning |
+|---|---|
+| Churn | A customer leaving. |
+| Churn probability | The model's estimated chance (0-100%) that a customer leaves within a month. |
+| Risk tier | High = contact them; Medium = above-average risk; Low = everyone else. |
+| PR-AUC | Main accuracy score for finding churners (higher is better; 1.0 is perfect). |
+| Lift (top 10%) | How many times more churners the riskiest 10% contain than a random 10%. |
+| SHAP | A method that shows which facts (contract, tenure...) pushed a score up or down. |
+
 ## Problem
 A subscription telecom business loses about 26.5% of its customers in a month. Retention
 offers cost money, so they should go to customers who are both **likely to leave** and
