@@ -37,6 +37,7 @@ from src.data.clean import clean
 from src.data.load import EXPECTED_COLUMNS
 from src.explain.shap_analysis import (
     FEATURE_LABELS,
+    HIDDEN_FROM_REASONS,
     compute_shap,
     group_shap,
     plot_customer_waterfall,
@@ -745,8 +746,13 @@ def customer_waterfall(model: CalibratedModel, customer: pd.DataFrame) -> Figure
     X = customer.drop(columns=[ID_COL, TARGET_COL], errors="ignore").reset_index(drop=True)
     sv = compute_shap(model.raw, X)
     base_value = float(np.ravel(sv.base_values)[0])
+    grouped = group_shap(sv)
+    # Hidden columns (gender) get no bar. Their effect is folded into the starting point so the
+    # bars still add up exactly to the customer's score.
+    hidden = [c for c in HIDDEN_FROM_REASONS if c in grouped.columns]
+    base_value += float(grouped[hidden].iloc[0].sum())
     return plot_customer_waterfall(
-        group_shap(sv), X, base_value, row=0, max_display=10, pretty_labels=True
+        grouped.drop(columns=hidden), X, base_value, row=0, max_display=10, pretty_labels=True
     )
 
 

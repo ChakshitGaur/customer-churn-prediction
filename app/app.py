@@ -247,7 +247,10 @@ with tab_single:
                     for k in (1, 2, 3)
                     if result[f"reason_{k}"]
                 ]
-                st.markdown("\n".join(f"- {r}" for r in reasons) or "_No risk-increasing factors_")
+                if reasons:
+                    st.markdown("\n".join(f"- {r}" for r in reasons))
+                elif result["risk_tier"] != "Low":
+                    st.markdown("_No risk-increasing factors_")
                 st.markdown("#### Recommended action")
                 st.markdown(f"**{result['primary_action']}**")
                 if result["secondary_action"]:
