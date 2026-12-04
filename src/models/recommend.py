@@ -26,6 +26,26 @@ ACTION_RULES: dict[tuple[str, str | None], str] = {
 }
 DEFAULT_ACTION: str = "Personal retention call from the customer success team"
 MEDIUM_ACTION: str = "Low-cost email nudge about"
+# What a Medium-tier nudge should talk about, in words a person would use. Demographic columns
+# map to a neutral check-in so that no message is tailored to who the customer is.
+TOPIC_PHRASES: dict[str, str] = {
+    "Contract": "their contract options",
+    "tenure": "getting the most from the service",
+    "TotalCharges": "getting the most from the service",
+    "MonthlyCharges": "their plan options",
+    "PaymentMethod": "their payment options",
+    "PaperlessBilling": "their billing",
+    "InternetService": "their internet service",
+    "OnlineSecurity": "the security and support add-ons",
+    "TechSupport": "the security and support add-ons",
+    "OnlineBackup": "the security and support add-ons",
+    "DeviceProtection": "the security and support add-ons",
+    "StreamingTV": "their streaming options",
+    "StreamingMovies": "their streaming options",
+    "PhoneService": "their phone plan",
+    "MultipleLines": "their phone plan",
+}
+NEUTRAL_TOPIC: str = "how things are going"
 NO_ACTION: str = "No action (monitor)"
 
 
@@ -70,5 +90,5 @@ def recommend_actions(reasons: list[str], tier: str) -> tuple[str, str]:
     actions = matched_actions(reasons) or [DEFAULT_ACTION]
     if tier == "Medium":
         topic = _parse(reasons[0])[0]
-        return f"{MEDIUM_ACTION} {topic}", ""
+        return f"{MEDIUM_ACTION} {TOPIC_PHRASES.get(topic, NEUTRAL_TOPIC)}", ""
     return actions[0], actions[1] if len(actions) > 1 else ""

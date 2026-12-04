@@ -35,7 +35,13 @@ from src.config import (
 )
 from src.data.clean import clean
 from src.data.load import EXPECTED_COLUMNS
-from src.explain.shap_analysis import compute_shap, group_shap, plot_customer_waterfall
+from src.explain.shap_analysis import (
+    FEATURE_LABELS,
+    compute_shap,
+    group_shap,
+    plot_customer_waterfall,
+    pretty_reason,
+)
 from src.features.pipeline import RAW_CATEGORICAL
 from src.models.model_card import file_sha256, library_versions
 from src.models.monitor import MIN_DRIFT_ROWS
@@ -442,6 +448,62 @@ def normalise_form_inputs(inputs: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _join(names: list[str]) -> str:
+    """``["A", "B", "C"]`` -> ``"A, B and C"``."""
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def form_conflict_message(inputs: dict[str, Any]) -> str | None:
+    """A plain sentence naming the form fields that contradict each other, or ``None``.
+
+    Meant to run on :func:`normalise_form_inputs` output, where a plain "No" add-on has already
+    been completed. What is left is a real contradiction: for example Streaming TV "Yes" with
+    no internet. :func:`make_customer` would reject the same rows with a more technical message.
+    """
+    internet = inputs.get("InternetService")
+    addons = [(FEATURE_LABELS[c], inputs.get(c)) for c in INTERNET_ADDON_COLS]
+    if internet == "No":
+        yes = [name for name, value in addons if value == "Yes"]
+        if yes:
+            plural = len(yes) > 1
+            return (
+                f"Internet service is set to 'No', but {_join(yes)} {'are' if plural else 'is'} "
+                f"'Yes'. Set {'them' if plural else 'it'} to 'No', or choose an internet service."
+            )
+    elif internet is not None:
+        none = [name for name, value in addons if value == "No internet service"]
+        if none:
+            plural = len(none) > 1
+            return (
+                f"Internet service is '{internet}', but {_join(none)} "
+                f"{'are' if plural else 'is'} 'No internet service'. Choose 'Yes' or 'No' for "
+                f"{'them' if plural else 'it'}, or set Internet service to 'No'."
+            )
+    phone, lines = inputs.get("PhoneService"), inputs.get("MultipleLines")
+    if phone == "No" and lines == "Yes":
+        return (
+            "Phone service is set to 'No', but Multiple lines is 'Yes'. Set Multiple lines to "
+            "'No', or set Phone service to 'Yes'."
+        )
+    if phone == "Yes" and lines == "No phone service":
+        return (
+            "Phone service is 'Yes', but Multiple lines is 'No phone service'. Choose 'Yes' or "
+            "'No' for Multiple lines, or set Phone service to 'No'."
+        )
+    return None
+
+
+def caution_notes(inputs: dict[str, Any]) -> list[str]:
+    """Warnings to show next to a score when the inputs are where the model knows least."""
+    notes: list[str] = []
+    if float(inputs.get("tenure", 1)) == 0:
+        notes.append(
+            "Tenure 0 means the customer has not been billed yet. The model saw only 11 such "
+            "customers (none churned), so treat this score with extra caution."
+        )
+    return notes
+
+
 def make_customer(inputs: dict[str, Any], customer_id: str = "NEW-CUSTOMER") -> pd.DataFrame:
     """Build a one-row raw customer frame from form inputs.
 
@@ -683,7 +745,9 @@ def customer_waterfall(model: CalibratedModel, customer: pd.DataFrame) -> Figure
     X = customer.drop(columns=[ID_COL, TARGET_COL], errors="ignore").reset_index(drop=True)
     sv = compute_shap(model.raw, X)
     base_value = float(np.ravel(sv.base_values)[0])
-    return plot_customer_waterfall(group_shap(sv), X, base_value, row=0, max_display=10)
+    return plot_customer_waterfall(
+        group_shap(sv), X, base_value, row=0, max_display=10, pretty_labels=True
+    )
 
 
 FORMULA_PREFIXES: tuple[str, ...] = ("=", "+", "-", "@", "\t", "\r")
@@ -742,6 +806,41 @@ BATCH_COLUMN_LABELS: dict[str, str] = {
 }
 
 
+# Columns shown in the batch table, in reading order (the action comes right after the main
+# reason so it is not hidden off to the right). The CSV downloads keep every column.
+BATCH_DISPLAY_ORDER: list[str] = [
+    "rank",
+    "customerID",
+    "churn_probability",
+    "risk_tier",
+    "reason_1",
+    "primary_action",
+    "reason_2",
+    "reason_3",
+    "secondary_action",
+    "tenure",
+    "Contract",
+    "MonthlyCharges",
+    "InternetService",
+    "PaymentMethod",
+]
+BATCH_WIDE_COLUMNS: dict[str, str] = {
+    "reason_1": "medium",
+    "reason_2": "medium",
+    "reason_3": "medium",
+    "primary_action": "large",
+    "secondary_action": "large",
+}
+
+
+def batch_view(risk: pd.DataFrame) -> pd.DataFrame:
+    """The ranked list as shown on screen: reasons reworded for people. Display only."""
+    out = risk.copy()
+    for col in ("reason_1", "reason_2", "reason_3"):
+        out[col] = out[col].map(pretty_reason)
+    return out
+
+
 def batch_template_csv() -> bytes:
     """A one-row CSV in the exact upload format, for users to copy and fill in."""
     example = make_customer(DEFAULT_CUSTOMER, customer_id="EXAMPLE-1")
@@ -782,6 +881,28 @@ SNAPSHOT_CAVEAT: str = (
     "so the model can partly learn that a short tenure means the customer is already gone. "
     "Details and a sensitivity check: reports/final_report.md, section 6."
 )
+
+METRIC_HELP: dict[str, str] = {
+    "Test PR-AUC": "How well the model separates customers who leave from those who stay, on "
+    "customers it never saw (0 to 1, higher is better).",
+    "vs baseline": "Gain over a much simpler model. It is small, so most of the value comes from "
+    "who you contact, not from the algorithm.",
+    "Top-10% lift": "The riskiest 10% of customers contain this many times more churners than a "
+    "random 10%.",
+    "Profit / 1,000 customers": "Estimated profit per 1,000 customers if only the High-risk "
+    "group is contacted. Costs and savings are placeholders in src/config.py.",
+}
+INSIGHT_FIGURE_NOTES: dict[str, str] = {
+    "Targeting: cumulative gain and lift": "Left: the share of all churners reached as you "
+    "contact more customers, riskiest first (higher than the dotted line is better). Right: how "
+    "many times more churners each tenth of customers contains than average.",
+    "What drives churn (SHAP)": "Longer bars matter more to the model's scores. Each bar's "
+    "percentage is that factor's share of the total.",
+    "Calibration before and after": "Whether predicted chances match what happened. Points on "
+    "the diagonal mean a predicted 30% really is about 30%.",
+    "Precision-recall curve": "The trade-off between catching churners and wasting contacts. "
+    "Higher and further right is better.",
+}
 
 INSIGHT_FIGURES: dict[str, str] = {
     "Targeting: cumulative gain and lift": "eval_gain_lift",

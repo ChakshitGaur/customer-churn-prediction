@@ -639,3 +639,112 @@ def test_tiers_view_keeps_key_columns_and_shows_rates_as_one_decimal_percentages
         "risk_tier",
         "customers",
     ]  # tolerates a CSV with fewer columns
+
+
+# --- friendly wording and display helpers --------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("raw", "pretty"),
+    [
+        ("PaymentMethod = Electronic check", "Payment method: Electronic check"),
+        ("tenure = 3 months", "Tenure: 3 months"),
+        ("MonthlyCharges = 106/month", "Monthly charges: 106/month"),
+        ("TechSupport = No", "Tech support: No"),
+        ("SeniorCitizen = 1", "Senior citizen: Yes"),
+        ("SeniorCitizen = 0", "Senior citizen: No"),
+        ("SomethingNew = x", "SomethingNew: x"),  # unknown columns keep their own name
+        ("", ""),  # no reason at all stays empty
+        ("no separator here", "no separator here"),
+    ],
+)
+def test_pretty_reason(raw: str, pretty: str) -> None:
+    assert helpers.pretty_reason(raw) == pretty
+
+
+def test_every_form_column_has_a_plain_label() -> None:
+    assert set(helpers.FORM_OPTIONS) <= set(helpers.FEATURE_LABELS)
+    assert {"tenure", "MonthlyCharges"} <= set(helpers.FEATURE_LABELS)
+
+
+def _consistent(**changes: object) -> dict:
+    return helpers.normalise_form_inputs({**helpers.DEFAULT_CUSTOMER, **changes})
+
+
+def test_form_conflict_message_is_none_for_a_consistent_customer() -> None:
+    assert helpers.form_conflict_message(_consistent()) is None
+    no_internet = _consistent(InternetService="No", StreamingTV="No")
+    assert helpers.form_conflict_message(no_internet) is None
+
+
+def test_form_conflict_message_names_the_fields_to_change() -> None:
+    one = helpers.form_conflict_message(_consistent(InternetService="No", StreamingTV="Yes"))
+    assert one == (
+        "Internet service is set to 'No', but Streaming TV is 'Yes'. Set it to 'No', or choose "
+        "an internet service."
+    )
+    two = helpers.form_conflict_message(
+        _consistent(InternetService="No", StreamingTV="Yes", TechSupport="Yes")
+    )
+    assert "Tech support and Streaming TV are 'Yes'" in two and "Set them to 'No'" in two
+    three = helpers.form_conflict_message(
+        _consistent(InternetService="No", StreamingTV="Yes", TechSupport="Yes", OnlineBackup="Yes")
+    )
+    assert "Online backup, Tech support and Streaming TV are 'Yes'" in three
+
+
+def test_form_conflict_message_covers_the_reverse_and_phone_cases() -> None:
+    reverse = helpers.form_conflict_message(_consistent(TechSupport="No internet service"))
+    assert "Tech support is 'No internet service'" in reverse
+    phone = helpers.form_conflict_message(_consistent(PhoneService="No", MultipleLines="Yes"))
+    assert "Phone service is set to 'No', but Multiple lines is 'Yes'" in phone
+    lines = helpers.form_conflict_message(_consistent(MultipleLines="No phone service"))
+    assert "Multiple lines is 'No phone service'" in lines
+
+
+def test_every_conflict_the_message_names_is_also_rejected_by_make_customer() -> None:
+    for changes in (
+        {"InternetService": "No", "StreamingTV": "Yes"},
+        {"TechSupport": "No internet service"},
+        {"PhoneService": "No", "MultipleLines": "Yes"},
+        {"MultipleLines": "No phone service"},
+    ):
+        inputs = _consistent(**changes)
+        assert helpers.form_conflict_message(inputs) is not None
+        with pytest.raises(ValueError):
+            helpers.make_customer(inputs)
+
+
+def test_caution_notes_only_for_tenure_zero() -> None:
+    assert (
+        helpers.caution_notes({"tenure": 0})
+        and "not been billed" in helpers.caution_notes({"tenure": 0})[0]
+    )
+    assert helpers.caution_notes({"tenure": 3}) == []
+    assert helpers.caution_notes({"tenure": 0.0}) != []
+
+
+def test_batch_view_rewords_reasons_without_touching_the_input_or_other_columns() -> None:
+    model, _, _ = _calibrated_toy()
+    risk = helpers.score(model, helpers.prepare_batch(_raw_batch(3)))
+    before = risk.copy()
+    view = helpers.batch_view(risk)
+    pd.testing.assert_frame_equal(risk, before)  # the CSV data is untouched
+    assert not view["reason_1"].str.contains(" = ").any()
+    assert (view["customerID"] == risk["customerID"]).all()
+
+
+def test_batch_display_order_only_uses_real_columns_and_puts_the_action_early() -> None:
+    model, _, _ = _calibrated_toy()
+    risk = helpers.score(model, helpers.prepare_batch(_raw_batch(3)))
+    assert set(helpers.BATCH_DISPLAY_ORDER) <= set(risk.columns)
+    order = helpers.BATCH_DISPLAY_ORDER
+    assert order.index("primary_action") < order.index("reason_2")  # not hidden to the right
+    assert set(helpers.BATCH_WIDE_COLUMNS) <= set(order)
+
+
+def test_every_insight_figure_and_metric_has_a_plain_explanation() -> None:
+    assert set(helpers.INSIGHT_FIGURES) == set(helpers.INSIGHT_FIGURE_NOTES)
+    assert {"Test PR-AUC", "vs baseline", "Top-10% lift", "Profit / 1,000 customers"} <= set(
+        helpers.METRIC_HELP
+    )

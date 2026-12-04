@@ -115,7 +115,7 @@ with tab_single:
     helpers.init_form_state(st.session_state)
 
     # Example buttons fill the form and score straight away (see helpers.apply_example).
-    hint, *example_cols = st.columns([3, 1.2, 1.2, 1.2], vertical_alignment="center")
+    hint, *example_cols = st.columns([2.2, 1.3, 1.3, 1.3], vertical_alignment="center")
     hint.markdown("Start from an example, or fill in the details and press **Score customer**.")
     for col, name in zip(example_cols, helpers.EXAMPLE_CUSTOMERS, strict=True):
         col.button(
@@ -126,10 +126,16 @@ with tab_single:
             width="stretch",
         )
 
+    # The result sits between the examples and the form, so it appears right under the button
+    # that was pressed (on a phone the form alone is several screens tall).
+    result_box = st.container()
+
     def pick(label: str, col: str, container, **kwargs) -> object:
         return container.selectbox(label, opts[col], key=col, **kwargs)
 
     with st.form("customer"):
+        # A second Score button at the top, so it is on screen even on a short laptop display.
+        top_submit = st.form_submit_button("Score customer", key="score_top", type="primary")
         c1, c2, c3, c4 = st.columns(4)
         c1.markdown("**Account**")
         inputs = {
@@ -181,20 +187,25 @@ with tab_single:
                 {"format_func": lambda v: "Yes" if v else "No"} if col == "SeniorCitizen" else {}
             )
             inputs[col] = pick(label, col, c4, **kwargs)
-        submitted = st.form_submit_button("Score customer", type="primary")
-    submitted = st.session_state.pop(helpers.SCORE_NOW_KEY, False) or submitted
+        bottom_submit = st.form_submit_button("Score customer", type="primary")
+    submitted = st.session_state.pop(helpers.SCORE_NOW_KEY, False) or top_submit or bottom_submit
 
     if submitted:
+        normalised = helpers.normalise_form_inputs(inputs)
         try:
-            customer = clean(helpers.make_customer(helpers.normalise_form_inputs(inputs)))
+            conflict = helpers.form_conflict_message(normalised)
+            if conflict:
+                raise ValueError(conflict)
+            customer = clean(helpers.make_customer(normalised))
         except ValueError as err:
             st.session_state.pop("single_result", None)
-            st.error(str(err))
+            with result_box:
+                st.error(str(err))
         else:
             # Streamlit reruns this whole script on every click anywhere (for example in the
             # batch tab), so the finished result is kept in the session instead of being
             # recomputed, or lost, on each rerun.
-            with st.spinner("Scoring..."):
+            with result_box, st.spinner("Scoring..."):
                 result = helpers.score(model, customer).iloc[0]
                 alt = None
                 if inputs["Contract"] == "Month-to-month":
@@ -205,46 +216,67 @@ with tab_single:
                 "result": result,
                 "alt": alt,
                 "fig": fig,
+                "cautions": helpers.caution_notes(inputs),
+                "contract": inputs["Contract"],
             }
     shown = st.session_state.get("single_result")
     if shown is not None:
         result, alt = shown["result"], shown["alt"]
-        st.divider()
-        st.info(
-            helpers.risk_summary(
-                result["churn_probability"],
-                result["risk_tier"],
-                model.threshold,
-                model.medium_cutoff,
-            )
-        )
-        left, right = st.columns([1, 2])
-        with left:
-            st.metric("Churn probability", f"{result['churn_probability']:.0%}")
-            st.markdown(tier_badge(result["risk_tier"]), unsafe_allow_html=True)
-            st.markdown("#### Top reasons")
-            reasons = [result[f"reason_{k}"] for k in (1, 2, 3) if result[f"reason_{k}"]]
-            st.markdown("\n".join(f"- {r}" for r in reasons) or "_No risk-increasing factors_")
-            st.markdown("#### Recommended action")
-            st.markdown(f"**{result['primary_action']}**")
-            if result["secondary_action"]:
-                st.markdown(f"Also: {result['secondary_action']}")
-            if alt is not None:
-                st.markdown("#### What if")
-                st.metric(
-                    "On a 1-year contract",
-                    f"{alt:.0%}",
-                    delta=f"{100 * (alt - result['churn_probability']):+.0f} pts",
-                    delta_color="inverse",
+        with result_box:
+            st.info(
+                helpers.risk_summary(
+                    result["churn_probability"],
+                    result["risk_tier"],
+                    model.threshold,
+                    model.medium_cutoff,
                 )
-                st.caption("Model estimate, not a causal effect: test offers with a control group.")
-        with right:
-            st.markdown("#### What drives this score")
-            st.caption(
-                "Red bars push the risk up, blue bars pull it down (the numbers are the "
-                "model's own internal scale, so compare bar sizes rather than reading values)."
             )
-            st.pyplot(shown["fig"], clear_figure=False)
+            for note in shown.get("cautions", []):
+                st.warning(note)
+            left, right = st.columns([1, 2])
+            with left:
+                st.metric("Churn probability", f"{result['churn_probability']:.0%}")
+                st.markdown(tier_badge(result["risk_tier"]), unsafe_allow_html=True)
+                if result["risk_tier"] == "Low":
+                    st.markdown("#### Minor factors")
+                    st.caption("Nothing here raises the risk much.")
+                else:
+                    st.markdown("#### Top reasons")
+                reasons = [
+                    helpers.pretty_reason(result[f"reason_{k}"])
+                    for k in (1, 2, 3)
+                    if result[f"reason_{k}"]
+                ]
+                st.markdown("\n".join(f"- {r}" for r in reasons) or "_No risk-increasing factors_")
+                st.markdown("#### Recommended action")
+                st.markdown(f"**{result['primary_action']}**")
+                if result["secondary_action"]:
+                    st.markdown(f"Also: {result['secondary_action']}")
+                if alt is not None:
+                    st.markdown("#### What if")
+                    st.metric(
+                        "On a 1-year contract",
+                        f"{alt:.0%}",
+                        delta=f"{100 * (alt - result['churn_probability']):+.0f} pts",
+                        delta_color="inverse",
+                    )
+                    st.caption(
+                        "Model estimate, not a causal effect: test offers with a control group."
+                    )
+                elif shown.get("contract") != "Month-to-month":
+                    st.caption("The what-if estimate is only shown for month-to-month customers.")
+            with right:
+                st.markdown("#### What drives this score")
+                st.caption(
+                    "Red bars push the risk up, blue bars pull it down (the numbers are the "
+                    "model's own internal scale, so compare bar sizes rather than reading values)."
+                )
+                st.pyplot(shown["fig"], clear_figure=False)
+            st.divider()
+        st.caption(
+            f"Latest result: {result['churn_probability']:.0%} ({result['risk_tier']} risk). "
+            "The full result is shown above, under the example buttons."
+        )
 
 # --- Tab 2: batch scoring ------------------------------------------------------------
 with tab_batch:
@@ -302,15 +334,20 @@ with tab_batch:
             st.caption("Choose at least one tier to see customers.")
         else:
             st.caption(f"Showing {len(view):,} of {len(risk):,} customers, highest risk first.")
-        columns = {
-            col: st.column_config.Column(label)
-            for col, label in helpers.BATCH_COLUMN_LABELS.items()
-        }
+        columns = {}
+        for col, label in helpers.BATCH_COLUMN_LABELS.items():
+            width = helpers.BATCH_WIDE_COLUMNS.get(col)
+            columns[col] = st.column_config.Column(label, width=width)
         columns["churn_probability"] = st.column_config.ProgressColumn(
             "Churn probability", min_value=0.0, max_value=1.0, format="%.2f"
         )
-        columns["contact"] = st.column_config.CheckboxColumn("Contact?")
-        st.dataframe(view, hide_index=True, width="stretch", column_config=columns)
+        st.dataframe(
+            helpers.batch_view(view),
+            hide_index=True,
+            width="stretch",
+            column_config=columns,
+            column_order=helpers.BATCH_DISPLAY_ORDER,
+        )
         dl_contact, dl_all = st.columns(2)
         dl_contact.download_button(
             "Download contact list (High risk only)",
@@ -325,19 +362,30 @@ with tab_batch:
             mime="text/csv",
         )
 
-        st.markdown("#### Data drift vs. training data")
+        st.markdown("#### Does this file look like the training data?")
         st.caption(
-            f"PSI < {PSI_MODERATE} stable · {PSI_MODERATE}–{PSI_MAJOR} investigate · "
-            f"≥ {PSI_MAJOR} major shift. See reports/monitoring_plan.md."
+            "Compares each column with the customers the model learned from. **stable** means "
+            "no concern, **investigate** means a noticeable difference, and **major** means "
+            f"scores may be unreliable. (PSI is the measure used: under {PSI_MODERATE} stable, "
+            f"{PSI_MODERATE} to {PSI_MAJOR} investigate, {PSI_MAJOR} or more major. See "
+            "reports/monitoring_plan.md.)"
         )
         if not helpers.drift_check_reliable(len(batch)):
             st.info(
-                f"Drift is not checked for fewer than {MIN_DRIFT_ROWS} customers: PSI on a small "
-                f"batch flags drift by chance (this batch has {len(batch)})."
+                f"Not checked for fewer than {MIN_DRIFT_ROWS} customers: a small file looks "
+                f"different from the training data by chance (this file has {len(batch)})."
             )
         else:
             drift = drift_report(get_reference(), batch)
-            st.dataframe(drift, hide_index=True)
+            st.dataframe(
+                drift,
+                hide_index=True,
+                column_config={
+                    "feature": st.column_config.Column("Column"),
+                    "psi": st.column_config.NumberColumn("Shift (PSI)", format="%.3f"),
+                    "status": st.column_config.Column("Verdict"),
+                },
+            )
             if (drift["status"] == "major").any():
                 st.warning("Major drift detected: scores for this batch may be unreliable.")
 
@@ -348,7 +396,7 @@ with tab_insights:
     cards = helpers.headline_metrics(insights)
     if cards:
         for col, (label, value) in zip(st.columns(len(cards)), cards.items(), strict=True):
-            col.metric(label, value)
+            col.metric(label, value, help=helpers.METRIC_HELP.get(label))
 
     # Display names only; the saved CSVs keep their column names.
     num, text = st.column_config.NumberColumn, st.column_config.Column
@@ -387,6 +435,6 @@ with tab_insights:
         cols = st.columns(2)
         for col, (title, path) in zip(cols, figs[i : i + 2], strict=False):
             col.markdown(f"#### {title}")
-            col.image(str(path), width="stretch")
+            col.image(str(path), width="stretch", caption=helpers.INSIGHT_FIGURE_NOTES.get(title))
 
     st.caption("Full write-up: reports/final_report.md")
