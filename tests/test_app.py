@@ -616,3 +616,26 @@ def test_examples_land_in_their_labelled_risk_tier_on_the_real_model() -> None:
         example = helpers.EXAMPLE_CUSTOMERS[f"{name}-risk example"]
         customer = clean(helpers.make_customer(helpers.normalise_form_inputs(example)))
         assert helpers.score(model, customer).iloc[0]["risk_tier"] == expected, name
+
+
+def test_tiers_view_keeps_key_columns_and_shows_rates_as_one_decimal_percentages() -> None:
+    tiers = pd.DataFrame(
+        {
+            "risk_tier": ["High", "Low"],
+            "customers": [343, 603],
+            "mean_probability": [0.5825854, 0.0891],
+            "actual_churn_rate": [0.5860058, 0.0813],
+            "churners": [201, 49],
+            "share": [0.3245, 0.57],
+            "share_of_churners": [0.7178571, 0.175],
+        }
+    )
+    view = helpers.tiers_view(tiers)
+    assert list(view.columns) == list(helpers.TIER_TABLE_COLUMNS)
+    assert view["mean_probability"].tolist() == [58.3, 8.9]
+    assert view["share_of_churners"].tolist() == [71.8, 17.5]
+    assert tiers["mean_probability"].iloc[0] == 0.5825854  # the input is not modified
+    assert list(helpers.tiers_view(tiers[["risk_tier", "customers"]]).columns) == [
+        "risk_tier",
+        "customers",
+    ]  # tolerates a CSV with fewer columns

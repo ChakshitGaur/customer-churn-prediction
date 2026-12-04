@@ -98,6 +98,9 @@ The dashboard also checks the model against its model card and warns when the ra
   <img src="reports/figures/dashboard_single_customer.jpg" width="800" alt="Dashboard: scoring a single customer">
 </p>
 <p>
+  <img src="reports/figures/dashboard_batch.jpg" width="800" alt="Dashboard: batch scoring tab with the ranked list">
+</p>
+<p>
   <img src="reports/figures/dashboard_insights.jpg" width="800" alt="Dashboard: model insights tab">
 </p>
 

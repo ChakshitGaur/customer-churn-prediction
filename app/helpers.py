@@ -791,6 +791,33 @@ INSIGHT_FIGURES: dict[str, str] = {
 }
 
 
+TIER_TABLE_COLUMNS: tuple[str, ...] = (
+    "risk_tier",
+    "customers",
+    "mean_probability",
+    "actual_churn_rate",
+    "share_of_churners",
+)
+TIER_PERCENT_COLUMNS: tuple[str, ...] = (
+    "mean_probability",
+    "actual_churn_rate",
+    "share_of_churners",
+)
+
+
+def tiers_view(tiers: pd.DataFrame) -> pd.DataFrame:
+    """The risk-tier table as shown on the Insights tab: key columns, rates as percentages.
+
+    Display only: the saved CSV is not changed. Rates become percentages rounded to one decimal,
+    so every row shows the same precision.
+    """
+    out = tiers[[c for c in TIER_TABLE_COLUMNS if c in tiers.columns]].copy()
+    for col in TIER_PERCENT_COLUMNS:
+        if col in out.columns:
+            out[col] = (out[col] * 100).round(1)
+    return out
+
+
 def load_insights(metrics_dir: Path = METRICS_DIR, figures_dir: Path = FIGURES_DIR) -> Insights:
     """Load whichever saved metrics and figures exist (missing ones are skipped)."""
 
