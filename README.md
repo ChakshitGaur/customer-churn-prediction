@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" width="110" alt="Customer Churn Prediction logo"></p>
+
 # Customer Churn Prediction
 
 Predict which telecom customers will churn, explain **why** with SHAP, and turn predictions
