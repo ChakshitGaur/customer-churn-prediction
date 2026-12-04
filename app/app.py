@@ -350,15 +350,36 @@ with tab_insights:
         for col, (label, value) in zip(st.columns(len(cards)), cards.items(), strict=True):
             col.metric(label, value)
 
+    # Display names only; the saved CSVs keep their column names.
+    num, text = st.column_config.NumberColumn, st.column_config.Column
+    tier_columns = {
+        "risk_tier": text("Risk tier"),
+        "customers": num("Customers", format="localized"),
+        "mean_probability": num("Predicted churn", format="%.1f%%"),
+        "actual_churn_rate": num("Actual churn", format="%.1f%%"),
+        "share_of_churners": num("Of all churners", format="%.1f%%"),
+    }
+    strategy_columns = {
+        "strategy": text("Strategy"),
+        "contacts": num("Contacted", format="localized"),
+        "customers_saved": num("Saved", format="localized"),
+        "profit": num("Profit", format="localized"),
+    }
     left, right = st.columns(2)
     if insights.tiers is not None:
         left.markdown("#### Risk tiers (test set)")
-        left.dataframe(insights.tiers.round(3), hide_index=True)
+        tiers_table = helpers.tiers_view(insights.tiers)
+        left.dataframe(
+            tiers_table,
+            hide_index=True,
+            column_config={c: v for c, v in tier_columns.items() if c in tiers_table},
+        )
     if insights.strategies is not None:
         right.markdown("#### Targeting strategies (test set)")
         right.dataframe(
-            insights.strategies[["strategy", "contacts", "customers_saved", "profit"]],
+            insights.strategies[list(strategy_columns)],
             hide_index=True,
+            column_config=strategy_columns,
         )
 
     figs = list(insights.figures.items())
