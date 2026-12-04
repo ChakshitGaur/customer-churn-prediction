@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Customer Churn Prediction logo">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ea580c"/><stop offset="1" stop-color="#dc2626"/></linearGradient></defs>
+  <rect width="256" height="256" rx="58" fill="url(#g)"/>
+  <circle cx="128" cy="104" r="26" fill="#ffffff"/>
+  <path d="M78 176a50 44 0 0 1 100 0z" fill="#ffffff"/>
+  <path d="M206 110a80 80 0 1 0-12 62" fill="none" stroke="#fde68a" stroke-width="12" stroke-linecap="round"/>
+  <path d="M208 76v40h-40" fill="none" stroke="#fde68a" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
