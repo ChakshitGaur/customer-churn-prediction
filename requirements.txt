@@ -1,8 +1,8 @@
 # Pinned on Python 3.14. Install: pip install -r requirements.txt
 # Core
 joblib==1.6.0
-numpy==2.5.4
-pandas==3.1.1
+numpy==2.5.5
+pandas==3.1.2
 scikit-learn==1.9.1
 scipy==1.18.1
 # Modeling & explainability
@@ -22,4 +22,4 @@ pytest==9.2.0
 pytest-cov==7.1.0
 ruff==0.17.6
 # Dashboard
-streamlit==1.67.0
+streamlit==1.68.0
